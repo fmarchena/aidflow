@@ -1,0 +1,215 @@
+{
+  "name": "Corredor andino",
+  "policy": "coverage",
+  "reserve": 0,
+  "date": "2026-12-14",
+  "shelf_days": 0,
+  "communities": [
+    {
+      "name": "Lima",
+      "population": 125,
+      "priority": 2,
+      "wait_hours": 12,
+      "accessible": true
+    },
+    {
+      "name": "Cali",
+      "population": 75,
+      "priority": 1,
+      "wait_hours": 4,
+      "accessible": true
+    },
+    {
+      "name": "Barranquilla",
+      "population": 50,
+      "priority": 3,
+      "wait_hours": 24,
+      "accessible": true
+    }
+  ],
+  "supplies": [
+    {
+      "name": "Agua potable",
+      "unit": "L",
+      "grams": 1000,
+      "stock": 400,
+      "need": [
+        500,
+        300,
+        200
+      ],
+      "received": [
+        100,
+        200,
+        0
+      ]
+    },
+    {
+      "name": "Alimentos",
+      "unit": "cajas",
+      "grams": 5000,
+      "stock": 90,
+      "need": [
+        90,
+        140,
+        70
+      ],
+      "received": [
+        30,
+        55,
+        20
+      ],
+      "batches": [
+        {
+          "amount": 90,
+          "expires": "2026-12-18"
+        }
+      ]
+    },
+    {
+      "name": "Higiene",
+      "unit": "kits",
+      "grams": 1500,
+      "stock": 75,
+      "need": [
+        75,
+        45,
+        80
+      ],
+      "received": [
+        40,
+        10,
+        5
+      ]
+    }
+  ],
+  "hubs": [
+    {
+      "name": "Bogotá",
+      "kg": 1500,
+      "active": true
+    }
+  ],
+  "vehicles": [
+    {
+      "name": "Avión de carga",
+      "kg": 900,
+      "trips": 1,
+      "active": true
+    },
+    {
+      "name": "Camioneta 02",
+      "kg": 300,
+      "trips": 1,
+      "active": true
+    },
+    {
+      "name": "Camión del norte",
+      "kg": 350,
+      "trips": 2,
+      "active": true
+    }
+  ],
+  "teams": [
+    {
+      "name": "Brigada Norte",
+      "people": 8,
+      "kg_per_person": 125,
+      "active": true
+    },
+    {
+      "name": "Brigada Sur",
+      "people": 4,
+      "kg_per_person": 125,
+      "active": true
+    }
+  ],
+  "network": {
+    "origin": 1159151601,
+    "budget_usd": 25000,
+    "handling": 45,
+    "routes": [
+      {
+        "place": 1159151511,
+        "vehicle": 0,
+        "km": 0,
+        "extra": 15
+      },
+      {
+        "place": 1159151345,
+        "vehicle": 1,
+        "km": 0,
+        "extra": 0
+      },
+      {
+        "place": 1159149845,
+        "vehicle": 2,
+        "km": 0,
+        "extra": 30
+      }
+    ],
+    "fleet": [
+      {
+        "mode": "air",
+        "speed": 520,
+        "cents_km": 275,
+        "fixed_usd": 980,
+        "cold": true
+      },
+      {
+        "mode": "road",
+        "speed": 55,
+        "cents_km": 39,
+        "fixed_usd": 20,
+        "cold": false
+      },
+      {
+        "mode": "road",
+        "speed": 50,
+        "cents_km": 85,
+        "fixed_usd": 42,
+        "cold": true
+      }
+    ],
+    "cold": [
+      false,
+      true,
+      false
+    ],
+    "vendors": [
+      {
+        "name": "Acopio central",
+        "resource": 0,
+        "lead": 1,
+        "cents": 45,
+        "limit": 2000,
+        "active": true
+      },
+      {
+        "name": "Banco de alimentos",
+        "resource": 1,
+        "lead": 0,
+        "cents": 0,
+        "limit": 500,
+        "active": true
+      },
+      {
+        "name": "Red de higiene",
+        "resource": 2,
+        "lead": 2,
+        "cents": 750,
+        "limit": 600,
+        "active": true
+      },
+      {
+        "name": "Fondo regional",
+        "resource": 0,
+        "lead": 1,
+        "cents": 100,
+        "limit": 500,
+        "active": true
+      }
+    ],
+    "opening_cents": 0
+  }
+}

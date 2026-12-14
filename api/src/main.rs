@@ -1,4 +1,5 @@
 mod availability;
+mod logistics;
 use availability::Availability;
 mod operation;
 mod scenario;
@@ -40,23 +41,41 @@ struct Snapshot {
     plans: Vec<Vec<u32>>,
     equal: Vec<Vec<u32>>,
     capacity: Capacity,
+    quotes: Vec<Vec<logistics::Quote>>,
+    manifests: Vec<Vec<logistics::Leg>>,
     availability: Vec<Availability>,
     #[serde(flatten)]
     operation: Operation,
 }
 
 fn view(operation: Operation, token: Option<Uuid>) -> Json<Snapshot> {
+    let count = operation.resources.len();
+    let plans = (0..count)
+        .map(|i| operation.plan(i, operation.config.policy))
+        .collect::<Vec<_>>();
+    let availability = (0..count)
+        .map(|i| operation.availability(i))
+        .collect::<Vec<_>>();
+    let mut quotes = vec![vec![]; count];
+    let mut manifests = vec![vec![]; count];
+    if let Some(net) = &operation.config.network {
+        for i in 0..count {
+            if operation.config.supplies[i].role.goods() {
+                quotes[i] = net.quotes(&operation.config, i);
+                manifests[i] =
+                    net.manifest(&operation.config, i, &plans[i], &availability[i].picks);
+            }
+        }
+    }
     Json(Snapshot {
-        plans: (0..operation.resources.len())
-            .map(|i| operation.plan(i, operation.config.policy))
-            .collect(),
+        quotes,
+        manifests,
+        plans,
         equal: (0..operation.resources.len())
             .map(|i| operation.plan(i, Policy::Equal))
             .collect(),
         capacity: operation.config.capacity(),
-        availability: (0..operation.resources.len())
-            .map(|i| operation.availability(i))
-            .collect(),
+        availability,
         operation,
         token,
     })
@@ -84,7 +103,7 @@ async fn templates() -> laravel::Result<Json<Vec<Scenario>>> {
     Ok(Json(
         (0..3)
             .map(Scenario::preset)
-            .chain(std::iter::once(Ok(Scenario::shelter())))
+            .chain([Ok(Scenario::shelter()), Scenario::preset(4)])
             .collect::<Result<Vec<_>, _>>()
             .map_err(laravel::abort)?,
     ))

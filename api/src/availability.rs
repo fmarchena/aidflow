@@ -15,7 +15,7 @@ impl Day {
             .filter(|d| (1900..=9999).contains(&d.year()))
             .map(Self)
     }
-    fn distance(self, now: Self) -> i64 {
+    pub fn distance(self, now: Self) -> i64 {
         (self.0 - now.0).whole_days()
     }
 }
@@ -65,6 +65,7 @@ pub struct Batch {
 #[derive(Serialize, Default)]
 pub struct Availability {
     pub usable: u32,
+    pub margin: u32,
     pub expired: u32,
     pub short_dated: u32,
     pub soon: u32,
@@ -116,13 +117,14 @@ impl Scenario {
             a.usable = a.hours.saturating_sub(r.used_hours);
             return a;
         }
+        a.margin = self.margin(i);
         a.undated = r.stock;
         for b in &r.batches {
             a.undated -= b.amount;
             let days = b.expires.distance(day);
             if days < 0 {
                 a.expired += b.amount
-            } else if days < i64::from(self.shelf_days) {
+            } else if days < i64::from(a.margin) {
                 a.short_dated += b.amount
             } else if days <= 7 {
                 a.soon += b.amount

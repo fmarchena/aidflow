@@ -22,8 +22,7 @@ function status(day: string) {
   const { t, state } = props;
   const days = Math.round((Date.parse(day) - Date.parse(state.day)) / 86400000);
   if (days < 0) return t("Vencido", "Expired");
-  if (days < state.config.shelf_days)
-    return t("Fuera de margen", "Below margin");
+  if (days < stats.value.margin) return t("Fuera de margen", "Below margin");
   return days === 0
     ? t("Vence hoy", "Expires today")
     : days + " " + t("días", "days");
@@ -75,8 +74,9 @@ function status(day: string) {
         }}
       </p>
       <div v-for="team in teams" :key="team.name" class="pair">
-        <b>{{ display(team.name, t) }}</b
-        ><span>{{ team.people }} × {{ team.hours }} h</span>
+        <b>{{ display(team.name, t) }}</b><span
+          >{{ team.people }} × {{ team.hours }} h</span
+        >
       </div>
     </div>
     <div v-else class="inside">
@@ -87,11 +87,10 @@ function status(day: string) {
             "Earliest eligible expiration first. Minimum remaining days",
           )
         }}
-        · {{ state.config.shelf_days }}
+        · {{ stats.margin }}
       </p>
       <div class="batch">
-        <b>{{ t("Caducidad", "Expiry") }}</b
-        ><b>{{ t("Saldo", "Stock") }}</b
+        <b>{{ t("Caducidad", "Expiry") }}</b><b>{{ t("Saldo", "Stock") }}</b
         ><b>{{ t("Salida", "Pick") }}</b>
       </div>
       <div class="batch" v-for="b in live.batches" :key="b.expires">
@@ -105,8 +104,9 @@ function status(day: string) {
         }}</b>
       </div>
       <div v-if="stats.undated" class="batch">
-        <span>{{ t("Sin caducidad", "No expiry") }}</span
-        ><span>{{ stats.undated }}</span
+        <span>{{ t("Sin caducidad", "No expiry") }}</span><span>{{
+          stats.undated
+        }}</span
         ><b>{{ undatedPick }}</b>
       </div>
     </div>

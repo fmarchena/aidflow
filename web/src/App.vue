@@ -20,7 +20,6 @@ import {
   Truck,
   ArrowRight,
   ArrowUpRight,
-  MapPin,
   ChartPie,
   ChevronDown,
   Check,
@@ -33,13 +32,14 @@ import {
   LoaderCircle,
   MoveRight,
   Download,
-  ZoomIn,
-  ZoomOut,
   HandHeart,
   Boxes,
 } from "lucide-vue-next";
 import { useOperation } from "./useOperation";
-import Terrain from "./Terrain.vue";
+import GeoMap from "./Terrain.vue";
+import Logistics from "./Logistics.vue";
+import RouteTable from "./RouteTable.vue";
+import { reason, inbound, cities, totalCost, usd, openRun } from "./transport";
 import type { Action, Log } from "./api";
 import Availability from "./Availability.vue";
 import Catalogs from "./Catalogs.vue";
@@ -70,9 +70,6 @@ watch(
 const sites = computed(
   () => state.value?.config.communities.map((c) => c.name) ?? [],
 );
-const numbered = computed(
-  () => sites.value.length > 3 || sites.value.some((s) => s.length > 11),
-);
 const scenarios = computed(() => [
   t("Crecida del río", "River flooding"),
   t("Tormenta costera", "Coastal storm"),
@@ -88,7 +85,6 @@ const index = ref(0),
   site = ref(0),
   amount = ref(100),
   tab = ref(0),
-  zoom = ref(1),
   choice = ref(0);
 // A restored session can have fewer resources than the one currently displayed.
 watch(
@@ -146,7 +142,7 @@ const remaining = computed(
     10000 -
     (modal.value === "need"
       ? resource.value.need[site.value]
-      : resource.value.stock),
+      : resource.value.stock + inbound(state.value!, index.value)),
 );
 const plan = computed(() => state.value!.plans[index.value]);
 const need = computed(() => sum(resource.value.need)),
@@ -171,7 +167,7 @@ async function launch(config: Config) {
   index.value = 0;
   site.value = 0;
   tab.value = 0;
-  zoom.value = 1;
+
   notify(t("Simulación iniciada", "Simulation started"));
   window.scrollTo(0, 0);
 }
@@ -238,6 +234,12 @@ function notify(s: string) {
   timer = window.setTimeout(() => (notice.value = ""), 3200);
 }
 const actions = computed(() => ({
+  order: t("Pedido creado", "Order placed"),
+  restock: t("Pedido recibido", "Order received"),
+  cancel_order: t("Pedido cancelado", "Order canceled"),
+  depart: t("Salida confirmada", "Departed"),
+  delay: t("Demora registrada", "Delay recorded"),
+  settle: t("Entrega cerrada", "Delivery closed"),
   advance: t("Nuevo día", "New day"),
   discard_expired: t("Retiro de vencidos", "Expired stock removed"),
   dated_donation: t("Donación por lote", "Dated donation"),
@@ -251,12 +253,14 @@ function actionName(type: Action["type"], i: number) {
     if (type === "dispatch") return t("Horas asignadas", "Hours assigned");
     if (type === "receive") return t("Apoyo confirmado", "Support confirmed");
   }
+  if (type === "dispatch" && state.value?.config.network)
+    return t("Carga preparada", "Packed");
   return actions.value[type];
 }
 async function submit() {
   if (modal.value === "reset") {
-    if (choice.value >= 3) {
-      const item = previous.value[choice.value - 3];
+    if (choice.value >= 5) {
+      const item = previous.value[choice.value - 5];
       if (!item) return;
       await init(undefined, item.key);
       if (error.value) choice.value = 0;
@@ -265,7 +269,6 @@ async function submit() {
       close();
       index.value = 0;
       tab.value = 0;
-      zoom.value = 1;
     }
     return;
   }
@@ -317,6 +320,10 @@ async function submit() {
   if (await change(index.value, action)) {
     close();
     notify(actionName(action.type, index.value));
+    if (action.type === "dispatch" && freight.value) {
+      go(3);
+      return;
+    }
     if (action.type === "dispatch" && innerWidth < 820)
       document.querySelector("#plan")?.scrollIntoView({ block: "center" });
   }
@@ -337,11 +344,52 @@ const titles = computed<Record<string, string>>(() => ({
   help: t("Cómo funciona AidFlow", "How AidFlow works"),
   site: sites.value[site.value],
 }));
+function runFor(row: Log) {
+  const s = state.value!;
+  const count = s.history
+    .slice(0, row.event.revision + 1)
+    .filter(
+      (h) =>
+        h.event.action.type === "dispatch" &&
+        !service(s.config.supplies[h.event.resource]),
+    ).length;
+  return s.chain.runs[count - 1];
+}
 const description = (row: Log) => {
   const a = row.event.action;
   const pieces = (row.picks ?? []).map((x) => x.expires + " × " + x.amount);
   const stamp = row.day ? [dayLabel(row.day, t)] : [];
+  const n = state.value!.config.network;
   switch (a.type) {
+    case "order":
+      return [
+        ...stamp,
+        n!.vendors[a.vendor].name,
+        usd(n!.vendors[a.vendor].cents * a.amount),
+      ].join(" · ");
+    case "restock":
+    case "cancel_order":
+      return [
+        ...stamp,
+        "#" + (a.order + 1),
+        a.type === "restock" && a.expires ? a.expires : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    case "delay":
+      return [...stamp, sites.value[a.site], a.minutes + " min"].join(" · ");
+    case "depart":
+      return [...stamp, cities[n!.origin].name].join(" · ");
+    case "settle": {
+      const leg = runFor(row)?.legs.find((l) => l.site === a.site);
+      return [
+        ...stamp,
+        sites.value[a.site],
+        t("Entrega ", "Delivered ") + a.delivered,
+        t("Pérdida ", "Loss ") + a.lost,
+        t("Retorno ", "Returned ") + (leg?.returned ?? 0),
+      ].join(" · ");
+    }
     case "advance":
       return [...stamp, t("Disponibilidad renovada", "Shifts renewed")].join(
         " · ",
@@ -353,6 +401,9 @@ const description = (row: Log) => {
           x ? [sites.value[i] + " +" + x] : [],
         ),
         ...pieces,
+        ...(n && !service(state.value!.config.supplies[row.event.resource])
+          ? [usd(totalCost(runFor(row)?.legs ?? []))]
+          : []),
       ].join(" · ");
     case "discard_expired":
       return [...stamp, ...pieces].join(" · ");
@@ -366,7 +417,11 @@ const description = (row: Log) => {
 };
 const quantity = (row: Log) => {
   const a = row.event.action;
-  if (a.type === "advance") return "—";
+  if (a.type === "advance" || a.type === "depart" || a.type === "delay")
+    return "—";
+  if (a.type === "restock" || a.type === "cancel_order")
+    return qty(state.value!.chain.orders[a.order].amount, row.event.resource);
+  if (a.type === "order") return qty(a.amount, row.event.resource);
   return qty(
     a.type === "donate" || a.type === "dated_donation"
       ? a.amount
@@ -412,17 +467,21 @@ function downloadReport() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
-const scaleFactor = () => (innerWidth < 600 ? 1.11 : 1.23);
-const points = [
-  [23, 30],
-  [71, 23],
-  [62, 72],
-  [27, 77],
-  [47, 20],
-  [78, 47],
-  [15, 54],
-  [82, 78],
-];
+function go(target: number, resource?: number) {
+  if (resource !== undefined) index.value = resource;
+  tab.value = target;
+  window.scrollTo(0, 0);
+}
+const freight = computed(() => !!state.value?.config.network && !human.value);
+const packed = computed(
+  () =>
+    !!(
+      state.value &&
+      freight.value &&
+      transit.value &&
+      !openRun(state.value)?.departed
+    ),
+);
 const metrics = computed(
   () =>
     [
@@ -459,12 +518,15 @@ const metrics = computed(
             t('Operaciones', 'Operations'),
             t('Actividad', 'Activity'),
             t('Catálogos', 'Catalogs'),
+            t('Logística', 'Logistics'),
           ]"
           :key="i"
           :aria-pressed="tab === i"
           @click="tab = i"
         >
-          <component :is="[LayoutDashboard, History, LibraryBig][i]" />{{ n }}
+          <component :is="[LayoutDashboard, History, LibraryBig, Truck][i]" />{{
+            n
+          }}
         </button>
       </nav>
       <div class="tools">
@@ -508,11 +570,13 @@ const metrics = computed(
           </div>
           <h1>
             {{
-              tab === 2
-                ? t("Catálogos y simulación", "Catalogs & simulation")
-                : tab
-                  ? t("Historial de actividad", "Activity history")
-                  : t("Centro de operaciones", "Operations center")
+              tab === 3
+                ? t("Cadena de suministro", "Supply chain")
+                : tab === 2
+                  ? t("Catálogos y simulación", "Catalogs & simulation")
+                  : tab
+                    ? t("Historial de actividad", "Activity history")
+                    : t("Centro de operaciones", "Operations center")
             }}
           </h1>
         </div>
@@ -520,10 +584,22 @@ const metrics = computed(
           <button class="secondary" @click="open('reset')">
             <RotateCcw />{{ display(state.config.name, t) }}<ChevronDown />
           </button>
-          <button class="primary" v-if="!tab && human" @click="open('need')">
+          <button class="primary" v-if="tab === 3" @click="go(2)">
+            <SlidersHorizontal />{{ t("Configurar", "Configure") }}
+          </button>
+          <button
+            class="primary"
+            v-else-if="!tab && human"
+            @click="open('need')"
+          >
             <Plus />{{ t("Solicitar apoyo", "Request support") }}
           </button>
-          <button class="primary" v-else-if="!tab" @click="open('donate')">
+          <button
+            class="primary"
+            v-else-if="!tab"
+            :disabled="freight && !!transit"
+            @click="open('donate')"
+          >
             <Plus />{{ t("Nueva donación", "New donation") }}
           </button>
           <button
@@ -623,66 +699,20 @@ const metrics = computed(
                 <Plus />{{ t("Necesidad", "Add need") }}
               </button>
             </div>
-            <div class="mapframe">
-              <div class="scene" :style="{ transform: 'scale(' + zoom + ')' }">
-                <Terrain
-                  :points="points.slice(0, sites.length)"
-                  :sites="state.config.communities"
-                />
-                <button
-                  class="depot"
-                  @click="human ? (tab = 2) : open('donate')"
-                  :title="
-                    human
-                      ? t('Brigadas', 'Teams')
-                      : t('Centro de acopio', 'Relief hub')
-                  "
-                >
-                  <UsersRound v-if="human" /><Warehouse v-else /><span>{{
-                    human ? t("Brigadas", "Teams") : t("Acopio", "Hub")
-                  }}</span>
-                </button>
-                <button
-                  v-for="(s, i) in sites"
-                  :key="s"
-                  :class="[
-                    'point',
-                    status(i),
-                    {
-                      numbered,
-                      closed: !state.config.communities[i].accessible,
-                    },
-                  ]"
-                  :title="s"
-                  :aria-label="s + ' · ' + coverage(i) + '%'"
-                  :style="{ left: points[i][0] + '%', top: points[i][1] + '%' }"
-                  @click="open('site', i)"
-                >
-                  <span class="pin"
-                    ><b v-if="numbered">{{ i + 1 }}</b
-                    ><MapPin v-else /></span
-                  ><span class="maplabel" v-if="!numbered"
-                    >{{ s }} <b>{{ coverage(i) }}%</b></span
-                  >
-                </button>
-              </div>
-              <div class="zoom">
-                <button
-                  class="icon"
-                  @click="zoom = scaleFactor()"
-                  :disabled="zoom > 1"
-                  :aria-label="t('Acercar', 'Zoom in')"
-                >
-                  <ZoomIn /></button
-                ><button
-                  class="icon"
-                  @click="zoom = 1"
-                  :disabled="zoom === 1"
-                  :aria-label="t('Alejar', 'Zoom out')"
-                >
-                  <ZoomOut />
-                </button>
-              </div>
+            <GeoMap
+              :state="state"
+              :index="index"
+              :t="t"
+              @site="(i) => open('site', i)"
+              @hub="go(state.config.network ? 3 : 2)"
+            />
+            <div v-if="state.config.network" class="map-summary">
+              <span
+                >{{ t("Salida", "Origin") }} ·
+                <b>{{ cities[state.config.network.origin].name }}</b></span
+              ><button class="text" @click="go(3)">
+                <Truck />{{ t("Logística", "Logistics") }}<ArrowUpRight />
+              </button>
             </div>
             <div class="legend">
               <span v-if="state.config.communities.some((c) => !c.accessible)"
@@ -714,7 +744,9 @@ const metrics = computed(
                       ? t("Horas asignadas", "Assigned hours")
                       : t("Plan de apoyo", "Support plan")
                     : transit
-                      ? t("Entregas en camino", "In transit")
+                      ? packed
+                        ? t("Carga preparada", "Packed")
+                        : t("Entregas en camino", "In transit")
                       : t("Plan de distribución", "Allocation plan")
                 }}
               </h2>
@@ -734,10 +766,15 @@ const metrics = computed(
                         "Confirma el trabajo realizado en cada comunidad.",
                         "Confirm hours worked in each community.",
                       )
-                    : t(
-                        "Confirma cada recepción para actualizar el mapa.",
-                        "Confirm each receipt to update the map.",
-                      )
+                    : freight
+                      ? t(
+                          "En Logística controla la salida, las demoras y las entregas.",
+                          "Use Logistics for departures, delays and deliveries.",
+                        )
+                      : t(
+                          "Confirma cada recepción para actualizar el mapa.",
+                          "Confirm each receipt to update the map.",
+                        )
                   : fleet >= 0
                     ? t(
                         "La flota está en ruta. Confirma las entregas pendientes.",
@@ -763,13 +800,11 @@ const metrics = computed(
               <div class="row" v-for="(s, i) in sites" :key="s">
                 <div class="line">
                   <button class="site" @click="open('site', i)">
-                    <i :class="['dot', status(i)]" />{{
-                      numbered ? i + 1 + ". " : ""
-                    }}{{ s }}
+                    <i :class="['dot', status(i)]" />{{ i + 1 + ". " }}{{ s }}
                   </button>
                   <button
                     class="mini"
-                    v-if="transit && suggestion(i)"
+                    v-if="transit && suggestion(i) && !freight"
                     @click="open('receive', i)"
                   >
                     {{
@@ -780,10 +815,22 @@ const metrics = computed(
                     {{ qty(suggestion(i)) }}
                     <Check />
                   </button>
+                  <button
+                    v-else-if="transit && suggestion(i) && freight"
+                    class="mini"
+                    @click="go(3)"
+                  >
+                    {{ qty(suggestion(i)) }} <ArrowUpRight />
+                  </button>
                   <b
                     class="added blocked"
                     v-else-if="!state.config.communities[i].accessible"
                     >{{ t("Sin acceso", "Blocked") }}</b
+                  >
+                  <b
+                    class="added blocked"
+                    v-else-if="state.quotes[index]?.[i]?.blocked"
+                    >{{ reason(state.quotes[index][i].blocked!, t) }}</b
                   >
                   <b class="added" v-else-if="!resource.need[i]">{{
                     t("Sin demanda", "No need")
@@ -890,6 +937,9 @@ const metrics = computed(
                     : t("Registrar donación", "Record donation")
               }}<ArrowRight />
             </button>
+            <button v-else-if="freight" class="primary full" @click="go(3)">
+              <Truck />{{ t("Gestionar envío", "Manage shipment") }}
+            </button>
             <button v-else class="secondary full" @click="tab = 1">
               {{ t("Ver actividad", "View activity") }}<ArrowUpRight />
             </button>
@@ -904,6 +954,17 @@ const metrics = computed(
           :busy="busy"
           @start="launch"
       /></KeepAlive>
+      <Logistics
+        v-if="tab === 3"
+        :state="state"
+        :t="t"
+        :change="change"
+        :busy="busy"
+        :problem="error ? problems : ''"
+        :index="index"
+        @go="go"
+        @clear="error = 0"
+      />
       <section class="panel history" v-if="tab === 1">
         <div v-if="!state.history.length" class="empty">
           <History />
@@ -992,7 +1053,9 @@ const metrics = computed(
               :key="i"
               :value="i"
               :disabled="
-                modal === 'donate' && service(state.config.supplies[i])
+                modal === 'donate' &&
+                (service(state.config.supplies[i]) ||
+                  !!(state.config.network && sum(state.resources[i].transit)))
               "
             >
               {{ n }}
@@ -1120,6 +1183,9 @@ const metrics = computed(
         <label
           >{{ t("Escenario", "Scenario")
           }}<select v-model="choice">
+            <option :value="4">
+              {{ t("Red de Panamá", "Panama network") }}
+            </option>
             <option v-for="(s, i) in scenarios" :key="i" :value="i">
               {{ s }}
             </option>
@@ -1130,7 +1196,7 @@ const metrics = computed(
               <option
                 v-for="(item, i) in previous"
                 :key="item.at"
-                :value="3 + i"
+                :value="5 + i"
               >
                 {{ display(item.name, t) }} ·
                 {{ new Date(item.at).toLocaleTimeString() }}
@@ -1184,6 +1250,15 @@ const metrics = computed(
                 )
           }}
         </p>
+        <p v-if="freight">
+          {{
+            t(
+              "Preparar reserva stock y descuenta el transporte. Da salida a los vehículos desde Logística.",
+              "Packing reserves inventory and charges freight. Dispatch vehicles in Logistics.",
+            )
+          }}
+        </p>
+        <RouteTable :state="state" :index="index" :t="t" />
         <div class="detail" v-for="(s, i) in sites" :key="s">
           {{ s }} <b>{{ qty(plan[i]) }}</b>
         </div>
@@ -1231,7 +1306,11 @@ const metrics = computed(
         </div></template
       >
       <template v-else-if="modal === 'site'"
-        ><p>
+        ><p v-if="state.config.network">
+          {{ t("Destino", "Destination") }} ·
+          {{ cities[state.config.network.routes[site].place].name }}
+        </p>
+        <p>
           {{
             t("Cobertura actual por recurso", "Current coverage by resource")
           }}
@@ -1256,8 +1335,8 @@ const metrics = computed(
         ><p>
           {{
             t(
-              "Elige un recurso, revisa el reparto y confirma cada entrega. En Catálogos puedes ajustar el escenario y probar otro reparto.",
-              "Choose a resource, review the plan and confirm each delivery. Use Catalogs to adjust the scenario and test another allocation.",
+              "En Catálogos → Logística elige un país, configura las rutas y asigna vehículos. En Operaciones prepara la carga y en Logística registra la salida y las entregas. El mapa muestra conexiones simuladas entre localidades.",
+              "Use Catalogs → Logistics to choose a country, configure routes and assign vehicles. Pack goods in Operations, then dispatch and record deliveries in Logistics. The map shows simulated links between towns.",
             )
           }}
         </p>
@@ -1310,9 +1389,11 @@ const metrics = computed(
                 : modal === "dispatch"
                   ? human
                     ? t("Asignar horas", "Assign hours")
-                    : t("Enviar recursos", "Dispatch supplies")
+                    : freight
+                      ? t("Preparar carga", "Pack shipment")
+                      : t("Enviar recursos", "Dispatch supplies")
                   : modal === "reset"
-                    ? choice >= 3
+                    ? choice >= 5
                       ? t("Retomar sesión", "Resume session")
                       : t("Iniciar simulación", "Start simulation")
                     : titles[modal]
@@ -1325,6 +1406,66 @@ const metrics = computed(
 </template>
 
 <style scoped>
+.map-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  padding: 14px 18px 0;
+}
+@media (max-width: 990px) {
+  nav {
+    gap: 13px;
+  }
+  .top {
+    gap: 2%;
+  }
+  nav button {
+    font-size: 12px;
+    gap: 5px;
+  }
+}
+@media (max-width: 760px) {
+  nav button svg {
+    display: none;
+  }
+  .tools {
+    gap: 4px;
+  }
+  .top {
+    gap: 8px;
+  }
+  nav {
+    gap: 10px;
+  }
+}
+@media (max-width: 675px) {
+  .top {
+    flex-wrap: wrap;
+    gap: 0;
+    height: auto;
+  }
+  .brand,
+  .tools {
+    height: 52px;
+  }
+  nav {
+    order: 3;
+    justify-content: space-between;
+    width: 100%;
+    height: 42px;
+    gap: 3px;
+  }
+}
+@media (max-width: 370px) {
+  nav button {
+    font-size: 11px;
+    letter-spacing: -0.03em;
+  }
+}
+
 .live-calendar {
   border-top: 1px solid var(--line);
   padding: 10px 22px;

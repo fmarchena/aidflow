@@ -79,7 +79,7 @@ export function useOperation() {
         state.value =
           typeof scenario === "object"
             ? await request("simulations", scenario)
-            : await request("operations", { scenario: scenario ?? 0 });
+            : await request("operations", { scenario: scenario ?? 4 });
       remember(prior, restore);
       retry = undefined;
       offline.value = false;

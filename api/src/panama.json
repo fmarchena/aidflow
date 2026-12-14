@@ -1,0 +1,60 @@
+{
+  "origin": 1159150667,
+  "budget_usd": 3000,
+  "handling": 45,
+  "routes": [
+    { "place": 1159149505, "vehicle": 0, "km": 0, "extra": 15 },
+    { "place": 1159136879, "vehicle": 1, "km": 0, "extra": 0 },
+    { "place": 1159136885, "vehicle": 2, "km": 0, "extra": 30 }
+  ],
+  "fleet": [
+    {
+      "mode": "road",
+      "speed": 60,
+      "cents_km": 62,
+      "fixed_usd": 35,
+      "cold": true
+    },
+    {
+      "mode": "road",
+      "speed": 55,
+      "cents_km": 39,
+      "fixed_usd": 20,
+      "cold": false
+    },
+    {
+      "mode": "sea",
+      "speed": 32,
+      "cents_km": 85,
+      "fixed_usd": 42,
+      "cold": true
+    }
+  ],
+  "cold": [false, false, false],
+  "vendors": [
+    {
+      "name": "Agua del Istmo",
+      "resource": 0,
+      "lead": 1,
+      "cents": 45,
+      "limit": 2000,
+      "active": true
+    },
+    {
+      "name": "Banco de alimentos",
+      "resource": 1,
+      "lead": 0,
+      "cents": 0,
+      "limit": 500,
+      "active": true
+    },
+    {
+      "name": "Red de higiene",
+      "resource": 2,
+      "lead": 2,
+      "cents": 750,
+      "limit": 600,
+      "active": true
+    }
+  ]
+}

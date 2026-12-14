@@ -11,6 +11,7 @@ export type Role =
   "logistics" | "shelter" | "tutoring" | "companionship" | "interpretation";
 export type Batch = { expires: string; amount: number };
 export type Availability = {
+  margin: number;
   usable: number;
   expired: number;
   short_dated: number;
@@ -58,6 +59,7 @@ export type Team = {
   active: boolean;
 };
 export type Config = {
+  network?: import("./transport").Network;
   date: string;
   shelf_days: number;
   name: string;
@@ -71,7 +73,7 @@ export type Config = {
 };
 export type Catalog = Exclude<
   keyof Config,
-  "date" | "shelf_days" | "name" | "policy" | "reserve"
+  "network" | "date" | "shelf_days" | "name" | "policy" | "reserve"
 >;
 export type T = (es: string, en: string) => string;
 export const policyNames = (t: T) => ({
@@ -100,6 +102,8 @@ export const policyNotes = (t: T) => ({
 });
 export const display = (s: string, t: T) => {
   const labels: Record<string, string> = {
+    "Red de Panamá": t(s, "Panama network"),
+    "Lancha 03": t(s, "Boat 03"),
     "Crecida del río": t(s, "River flooding"),
     "Tormenta costera": t(s, "Coastal storm"),
     "Sequía regional": t(s, "Regional drought"),
@@ -160,6 +164,15 @@ export function limits(s: Snapshot, i: number, t: T) {
         },
         { name: t("Demanda accesible", "Reachable demand"), value: available },
       ];
+  if (
+    !human &&
+    c.network &&
+    sum(s.plans[i]) < Math.min(...caps.map((x) => x.value))
+  )
+    caps.push({
+      name: t("Rutas y presupuesto", "Routes and budget"),
+      value: sum(s.plans[i]),
+    });
   const min = Math.min(...caps.map((x) => x.value));
   return {
     caps,
@@ -174,6 +187,7 @@ export function limits(s: Snapshot, i: number, t: T) {
 export function fromCurrent(state: Snapshot): Config {
   const config = JSON.parse(JSON.stringify(state.config)) as Config;
   config.date = state.day;
+  if (config.network) config.network.opening_cents = state.chain.spent;
   for (const [i, s] of config.supplies.entries()) {
     const r = state.resources[i];
     s.stock = r.stock;

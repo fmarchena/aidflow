@@ -48,7 +48,7 @@ console.log(
 );
 
 const { data: templates } = await call("templates");
-assert.equal(templates.length, 4);
+assert.equal(templates.length, 5);
 const config = templates[0];
 config.name = "Prueba de reparto";
 config.communities.push({
@@ -196,4 +196,49 @@ assert.equal(now.availability[0].short_dated, 15);
 assert.deepEqual((await call("operation", null, trial.token)).data, now);
 console.log(
   "OK · expiry rules, date validation, batch ledger, daily support allocation and day rollover",
+);
+
+// Purchasing, separate trip slots, dispatch, incidents and traceable returns.
+const network = templates[4];
+assert.equal(network.network.routes.length, 3);
+const red = (await call("operations", { scenario: 4 })).data;
+assert.deepEqual(red.plans[0], [250, 10, 140]);
+assert.equal(red.manifests[0].length, 3);
+assert(red.manifests[0].every((x) => x.minutes > 0 && x.cents > 0));
+let live = red;
+const step = async (action, status = 200) => {
+  const response = await call(
+    "events",
+    { id: randomUUID(), revision: live.history.length, resource: 0, action },
+    red.token,
+  );
+  assert.equal(response.status, status);
+  if (status === 200) live = response.data;
+};
+await step({ type: "order", vendor: 0, amount: 10 });
+await step({ type: "restock", order: 0 }, 422);
+await step({ type: "dispatch" });
+await step({ type: "receive", site: 0 }, 422);
+await step({ type: "depart" });
+await step({ type: "delay", site: 0, minutes: 60 });
+await step({ type: "settle", site: 0, delivered: 220, lost: 5 });
+assert.equal(live.resources[0].stock, 25);
+assert.equal(live.chain.runs[0].legs[0].returned, 25);
+await step({ type: "receive", site: 1 });
+await step({ type: "receive", site: 2 });
+await step({ type: "advance" });
+await step({ type: "restock", order: 0 });
+assert.equal(live.resources[0].stock, 35);
+assert.deepEqual((await call("operation", null, red.token)).data, live);
+assert.equal(
+  (
+    await call("preview", {
+      ...network,
+      network: { ...network.network, origin: 42 },
+    })
+  ).status,
+  422,
+);
+console.log(
+  "OK · Panama network, budget, inbound, dispatch, delayed and partial deliveries, loss, return, persistence",
 );

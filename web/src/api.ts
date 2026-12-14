@@ -1,7 +1,14 @@
 import type { Config, Availability, Batch } from "./scenario";
+import type { Chain, Leg, Quote } from "./transport";
 const api =
   import.meta.env.VITE_API_URL || "https://k3s-demo.labsapp.space/api/aidflow";
 export type Action =
+  | { type: "order"; vendor: number; amount: number }
+  | { type: "restock"; order: number; expires: string | null }
+  | { type: "cancel_order"; order: number }
+  | { type: "depart" }
+  | { type: "delay"; site: number; minutes: number }
+  | { type: "settle"; site: number; delivered: number; lost: number }
   | { type: "advance" }
   | { type: "discard_expired" }
   | { type: "dated_donation"; amount: number; expires: string }
@@ -31,6 +38,9 @@ export type Resource = {
   transit: number[];
 };
 export type Snapshot = {
+  chain: Chain;
+  quotes: Quote[][];
+  manifests: Leg[][];
   day: string;
   availability: Availability[];
   scenario: number;

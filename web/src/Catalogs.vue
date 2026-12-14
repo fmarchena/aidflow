@@ -32,6 +32,8 @@ import {
   type Catalog,
   type Config,
 } from "./scenario";
+import NetworkEditor from "./NetworkEditor.vue";
+import GeoMap from "./Terrain.vue";
 import CatalogEditor from "./CatalogEditor.vue";
 import Forecast from "./Forecast.vue";
 const props = defineProps<{ t: T; current: Snapshot; busy: boolean }>();
@@ -95,6 +97,7 @@ const copy = (c: Config): Config => JSON.parse(JSON.stringify(c));
 const key = "aidflow.catalogs.v1";
 const draft = ref(copy(props.current.config));
 const kind = ref<Catalog>();
+const routing = ref(false);
 const category = computed(() => kind.value && categories.value[kind.value]);
 const editor = ref<{ index: number; remove: boolean }>();
 const presets = shallowRef<Config[]>([]);
@@ -105,8 +108,10 @@ const waiting = ref(true),
   note = ref(""),
   saved = ref(false),
   loading = ref(true);
-const inTransit = computed(() =>
-  props.current.resources.some((r) => sum(r.transit) > 0),
+const inTransit = computed(
+  () =>
+    props.current.chain.orders.some((x) => !x.canceled && !x.received) ||
+    props.current.resources.some((r) => sum(r.transit) > 0),
 );
 const validName = (s: string) =>
   /^[\p{L}\p{N}][\p{L}\p{N} .()\/-]*$/u.test(s) && s.length <= 40;
@@ -230,6 +235,7 @@ function replace(c: Config) {
     return;
   draft.value = copy(c);
   kind.value = undefined;
+  routing.value = false;
   note.value = "";
 }
 function useTemplate(e: Event) {
@@ -384,7 +390,7 @@ function jump() {
               <option value="progress" :disabled="inTransit">
                 {{
                   inTransit
-                    ? t("Envíos pendientes", "Pending deliveries")
+                    ? t("Operaciones pendientes", "Pending operations")
                     : t("Con progreso actual", "With current progress")
                 }}
               </option>
@@ -422,7 +428,13 @@ function jump() {
           {{ t("Borrador", "Draft") }} · <b>{{ display(draft.name, t) }}</b>
         </div>
         <div class="groups">
-          <button :aria-pressed="!kind" @click="kind = undefined">
+          <button
+            :aria-pressed="!kind && !routing"
+            @click="
+              kind = undefined;
+              routing = false;
+            "
+          >
             <SlidersHorizontal />{{ t("Parámetros", "Parameters") }}
           </button>
           <button
@@ -430,15 +442,36 @@ function jump() {
             :key="k"
             :data-kind="k"
             :aria-pressed="kind === k"
-            @click="kind = k"
+            @click="
+              kind = k;
+              routing = false;
+            "
           >
             <component :is="categories[k].icon" />{{ categories[k].title
             }}<small>{{ draft[k].length }}</small>
           </button>
+          <button
+            class="routing"
+            :aria-pressed="routing"
+            @click="
+              kind = undefined;
+              routing = true;
+            "
+          >
+            <Truck />{{ t("Logística", "Logistics") }}
+          </button>
         </div>
-        <div v-if="!kind" class="params">
+        <NetworkEditor v-if="routing" v-model="draft" :t="t" />
+        <div v-else-if="!kind" class="params">
           <div class="line rules">
             <h2>{{ t("Reglas de distribución", "Allocation rules") }}</h2>
+            <button
+              class="text panama"
+              v-if="presets[4]"
+              @click="replace(presets[4])"
+            >
+              <Truck />{{ t("Red de Panamá", "Panama network") }}
+            </button>
             <button
               v-if="presets[3]"
               class="text example"
@@ -617,6 +650,20 @@ function jump() {
         {{ fail }}
         <button @click="recalculate">{{ t("Recalcular", "Retry") }}</button>
       </div>
+      <GeoMap
+        v-if="routing && preview && !fail"
+        :state="preview"
+        :index="0"
+        :t="t"
+        compact
+        @site="
+          (i) => {
+            routing = false;
+            kind = 'communities';
+            editor = { index: i, remove: false };
+          }
+        "
+      />
       <Forecast
         v-if="preview && !fail"
         :preview="preview"
@@ -657,6 +704,17 @@ function jump() {
   </div>
 </template>
 <style scoped>
+.groups button.routing {
+  grid-column: 1/-1;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  min-height: 38px;
+}
+aside .geo {
+  margin-bottom: 18px;
+}
+
 .calendar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));

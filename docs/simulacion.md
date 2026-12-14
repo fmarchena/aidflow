@@ -1,6 +1,8 @@
 # Laboratorio de distribución
 
-Abre **Catálogos** e importa [Operación Montaña](montana.json). Usa únicamente datos ficticios. Cada cambio válido actualiza la previsión del primer envío y el borrador en este navegador. La sesión en curso conserva sus movimientos. Puedes descargar varios borradores como JSON y volver a cargarlos. El CSV de Actividad registra los movimientos de una sesión.
+La primera sesión muestra **Red de Panamá**. Sigue la [guía de logística](logistica.md) para practicar compras, refrigeración, transporte y entregas en Panamá o entre países.
+
+Para probar el reparto simplificado, abre **Catálogos** e importa [Operación Montaña](montana.json). Usa únicamente datos ficticios. Cada cambio válido actualiza la previsión del primer envío y el borrador en este navegador. La sesión en curso conserva sus movimientos. Puedes descargar varios borradores como JSON y volver a cargarlos. El CSV de Actividad registra los movimientos de una sesión.
 
 ## Refugio comunitario
 
@@ -58,7 +60,7 @@ La cobertura regional divide lo recibido entre la demanda de todas las comunidad
 
 ## API
 
-Todas las rutas usan el prefijo `/api/aidflow`. `GET /templates` devuelve cuatro configuraciones. `POST /preview` valida y calcula sin crear sesión. `POST /simulations` acepta la misma configuración e inicia una sesión de 24 horas. Cada posición de las listas `need` y `received` corresponde a la comunidad en esa posición del catálogo. El tamaño máximo del JSON es 32 KiB.
+Todas las rutas usan el prefijo `/api/aidflow`. `GET /templates` devuelve cinco configuraciones. `POST /preview` valida y calcula sin crear sesión. `POST /simulations` acepta la misma configuración e inicia una sesión de 24 horas. Cada posición de las listas `need` y `received` corresponde a la comunidad en esa posición del catálogo. El tamaño máximo del JSON es 32 KiB.
 
 ```sh
 curl -fsS http://localhost:8000/api/aidflow/preview \

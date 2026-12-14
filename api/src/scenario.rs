@@ -1,4 +1,5 @@
 use crate::availability::{Batch, Day, Role, zero};
+use crate::logistics::{Network, Slots};
 use crate::operation::Resource;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -27,6 +28,8 @@ pub struct Scenario {
     pub hubs: Vec<Hub>,
     pub vehicles: Vec<Vehicle>,
     pub teams: Vec<Team>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -89,7 +92,7 @@ pub struct Capacity {
     pub limit: u32,
 }
 
-fn label(text: &str, max: usize) -> bool {
+pub fn label(text: &str, max: usize) -> bool {
     text.trim() == text
         && text.starts_with(char::is_alphanumeric)
         && text.chars().count() <= max
@@ -105,6 +108,28 @@ fn unique<'a>(names: impl Iterator<Item = &'a str>) -> bool {
 }
 impl Scenario {
     pub fn preset(n: u8) -> Result<Self, u16> {
+        if n == 4 {
+            let mut s = Self::preset(0)?;
+            s.name = "Red de Panamá".into();
+            for (c, name) in s
+                .communities
+                .iter_mut()
+                .zip(["David", "Santiago", "La Palma"])
+            {
+                c.name = name.into();
+            }
+            s.hubs[0].name = "Acopio Panamá".into();
+            s.vehicles[1].trips = 1;
+            s.vehicles.push(Vehicle {
+                name: "Lancha 03".into(),
+                kg: 350,
+                trips: 2,
+                active: true,
+            });
+            s.network =
+                Some(serde_json::from_str(include_str!("panama.json")).expect("bundled logistics"));
+            return Ok(s);
+        }
         let (name, values) = match n {
             0 => (
                 "Crecida del río",
@@ -137,6 +162,7 @@ impl Scenario {
             policy: Policy::Coverage,
             reserve: 0,
             date: Day::today(),
+            network: None,
             shelf_days: 0,
             communities: [
                 ("El Valle", 125, 2, 12),
@@ -249,6 +275,7 @@ impl Scenario {
         let n = self.communities.len();
         let mut roles = HashSet::new();
         let valid = label(&self.name, 40)
+            && self.network.as_ref().is_none_or(|n| n.validate(self))
             && self.shelf_days <= 30
             && self.reserve <= 100
             && (1..=8).contains(&n)
@@ -309,7 +336,7 @@ impl Scenario {
             limit: hubs.min(teams).min(vehicles),
         }
     }
-    pub fn plan(&self, r: &Resource, i: usize, policy: Policy, day: Day) -> Vec<u32> {
+    pub fn plan(&self, r: &Resource, i: usize, policy: Policy, day: Day, spent: u64) -> Vec<u32> {
         let available = self.available(r, i, day).usable;
         let budget = if self.supplies[i].role.goods() {
             let grams = self.supplies[i].grams;
@@ -327,6 +354,7 @@ impl Scenario {
         } else {
             u64::from(available)
         };
+        let mut slots = Slots::new(self, i, spent);
         let mut allocations = vec![0; r.need.len()];
         let weights: Vec<u64> = self
             .communities
@@ -352,9 +380,16 @@ impl Scenario {
                 })
             };
             let site = (0..r.need.len())
-                .filter(|&j| self.communities[j].accessible && covered(j) < r.need[j])
+                .filter(|&j| {
+                    self.communities[j].accessible
+                        && covered(j) < r.need[j]
+                        && slots.as_ref().is_none_or(|q| q.allows(j, allocations[j]))
+                })
                 .min_by(|&a, &b| (score(a) * weights[b]).cmp(&(score(b) * weights[a])));
             let Some(j) = site else { break };
+            if let Some(q) = &mut slots {
+                q.reserve(j, allocations[j]);
+            }
             allocations[j] += 1;
         }
         allocations

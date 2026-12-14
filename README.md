@@ -4,14 +4,22 @@ A bilingual training simulator for community relief coordinators. Build a fictio
 
 [Amplify Your Ideas](https://builder.aws.com/build/hackathons/f6996585-e410-3e91-911c-cffaf779e7ae/amplify-your-ideas) · **#social-good** · [MIT](LICENSE)
 
+## From Panama to Latin America
+
+Start in **Panama network**. Order supplies, review routes from Panama City to David, Santiago and La Palma, pack a shipment and record a delay. Close each stop with delivered and lost quantities. The rest returns to stock. Export a CSV manifest to reconcile cargo, batches and freight charges.
+
+Use **Catalogs → Logistics** to change the country, configure individual destinations or import [Andean corridor](docs/andes.json). Try sending chilled food from Bogotá to Lima, Cali and Barranquilla. Check which vehicle needs refrigeration. The [Spanish walkthrough](docs/logistica.md) explains the estimates and includes a worked example.
+
 ## Try the flood scenario
+
+Choose **River flooding** in the scenario selector to use the simplified exercise.
 
 1. Choose drinking water. The communities have 100, 200 and 0 liters against needs of 500, 300 and 200. The hub holds 400 more.
 2. Compare equal shares with the proposed allocation. Equal turns, capped by need, give 150, 100 and 150 liters. The lowest coverage reaches 50%. AidFlow proposes 250, 10 and 140 liters. The lowest coverage reaches 70%.
 3. Review and dispatch. Actual coverage stays at 30% until the deliveries are confirmed. Confirm each receipt and watch the map update.
 4. Add a donation, increase a request or change the resource. Inspect the activity log and export the CSV. Choosing another scenario creates a new session.
 
-These are illustrative quantities. The map, locations and events are fictional. This application does not collect money, schedule real shipments or make emergency decisions. Use it for discussion and training only.
+The regional map uses real place names. All quantities, routes, service conditions and events are exercises. This application does not collect money, schedule real shipments or make emergency decisions. Use it for discussion and training only.
 
 ## Design a simulation
 
@@ -68,11 +76,11 @@ cd ../web
 npm run build
 ```
 
-The Node test runs against the local server. Set API to the full API prefix to test a deployed instance. The test creates temporary sessions. It checks missing and invalid tokens, simultaneous dispatches, retries, input validation, completed receipts, session isolation, previews, custom catalogs, shared fleet constraints, expiry, write-offs, service assignments and shift renewal.
+The Node test runs against the local server. Set API to the full API prefix to test a deployed instance. The test creates temporary sessions. It checks missing and invalid tokens, simultaneous dispatches, retries, input validation, completed receipts, session isolation, previews, custom catalogs, shared fleet constraints, expiry, write-offs, service assignments shift renewal, purchasing, dispatch, losses and returns.
 
 ## Architecture and limits
 
-- Vue, TypeScript and Vite build a static site. The original SVG terrain is schematic. Font and icon notices are included in web/public.
+- Vue, TypeScript and Vite build a static site. The SVG map uses simplified [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) data, with 623 selectable places in 24 countries and territories. Route lines are illustrative. Font and icon notices are included in web/public.
 - Laravel Rust 0.3.0 serves JSON and computes the allocations. The default policy assigns each whole unit to the eligible community with the lowest fraction of demand covered. Urgency, per-capita and equal-turn policies are also available. The server compares ratios by integer cross multiplication. Ties follow catalog order. Each physical dispatch carries one resource and occupies the fleet until receipt. Human support can run independently of freight and other specialties.
 - PostgreSQL holds one bounded snapshot plus event history per operation. A conditional update on the revision prevents double commitment. An identical event UUID and payload may be replayed. Conflicting requests return HTTP 409.
 - Each browser gets a temporary bearer capability. Only a hash is stored in PostgreSQL. No accounts or personal data are needed. Access expires after 24 hours and expired rows are pruned on creation of the next simulation. The limit is 150 changes per session and 10,000 units per resource in stock or per site in demand. Browser tabs use BroadcastChannel plus a 15-second foreground refresh. Anyone with access to that browser profile shares its simulation.

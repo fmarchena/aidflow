@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { syncNetwork } from "./transport";
 import { reactive, computed, ref, onMounted } from "vue";
 import { X, Check, Plus, Trash2 } from "lucide-vue-next";
 import {
@@ -214,6 +215,7 @@ function apply() {
         };
         break;
     }
+  syncNetwork(c, kind, pos, props.remove);
   emit("save", c);
 }
 onMounted(() => dialog.value!.showModal());
@@ -350,8 +352,7 @@ onMounted(() => dialog.value!.showModal());
         </div>
         <div class="lots" v-if="kind === 'supplies' && !personal">
           <div class="line">
-            <b>{{ t("Lotes con caducidad", "Dated batches") }}</b
-            ><button
+            <b>{{ t("Lotes con caducidad", "Dated batches") }}</b><button
               type="button"
               class="text add-batch"
               :disabled="item.batches.length >= 12"

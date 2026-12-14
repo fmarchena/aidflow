@@ -24,6 +24,8 @@ pub struct Operation {
     #[serde(default = "legacy")]
     pub config: Scenario,
     pub history: Vec<Record>,
+    #[serde(default)]
+    pub chain: crate::logistics::Chain,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,13 +51,44 @@ pub struct Event {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 pub enum Action {
-    Donate { amount: u32 },
-    DatedDonation { amount: u32, expires: Day },
+    Donate {
+        amount: u32,
+    },
+    DatedDonation {
+        amount: u32,
+        expires: Day,
+    },
     DiscardExpired,
     Advance,
-    Need { site: usize, amount: u32 },
+    Need {
+        site: usize,
+        amount: u32,
+    },
     Dispatch,
-    Receive { site: usize },
+    Order {
+        vendor: usize,
+        amount: u32,
+    },
+    Restock {
+        order: usize,
+        expires: Option<Day>,
+    },
+    CancelOrder {
+        order: usize,
+    },
+    Depart,
+    Delay {
+        site: usize,
+        minutes: u32,
+    },
+    Settle {
+        site: usize,
+        delivered: u32,
+        lost: u32,
+    },
+    Receive {
+        site: usize,
+    },
 }
 
 fn legacy() -> Scenario {
@@ -109,6 +142,10 @@ impl Operation {
             .collect();
         Ok(Self {
             scenario,
+            chain: crate::logistics::Chain {
+                spent: config.network.as_ref().map_or(0, |n| n.opening_cents),
+                ..Default::default()
+            },
             day: config.date,
             config,
             resources,
@@ -128,7 +165,8 @@ impl Operation {
         }) {
             return vec![0; self.config.communities.len()];
         }
-        self.config.plan(&self.resources[i], i, policy, self.day)
+        self.config
+            .plan(&self.resources[i], i, policy, self.day, self.chain.spent)
     }
     pub fn availability(&self, i: usize) -> Availability {
         let r = &self.resources[i];
@@ -136,7 +174,7 @@ impl Operation {
         if !r.batches.is_empty() {
             out.picks = r.pick(
                 self.day,
-                self.config.shelf_days,
+                self.config.margin(i),
                 self.plan(i, self.config.policy).iter().sum(),
             );
         }
@@ -163,7 +201,22 @@ impl Operation {
         let goods = self.config.supplies[i].role.goods();
         let mut picks = Vec::new();
         let mut amounts = vec![0; self.config.communities.len()];
+        if let Action::Donate { amount } | Action::DatedDonation { amount, .. } = event.action
+            && self.config.network.is_some()
+            && (self.has_load(i) || amount > 10000 - self.resources[i].stock - self.inbound(i))
+        {
+            return Err(422);
+        }
         match event.action {
+            Action::Order { .. }
+            | Action::Restock { .. }
+            | Action::CancelOrder { .. }
+            | Action::Depart
+            | Action::Delay { .. }
+            | Action::Settle { .. } => self.move_goods(i, event.action, &mut amounts)?,
+            Action::Receive { .. } if goods && self.config.network.is_some() => {
+                self.move_goods(i, event.action, &mut amounts)?
+            }
             Action::Advance => {
                 if self.route_busy() {
                     return Err(422);
@@ -198,13 +251,16 @@ impl Operation {
                 }
                 let r = &mut self.resources[i];
                 if goods {
-                    picks = r.pick(self.day, self.config.shelf_days, total);
+                    picks = r.pick(self.day, self.config.margin(i), total);
                     r.consume(&picks);
                     r.stock -= total;
                 } else {
                     r.used_hours += total;
                 }
                 r.transit.clone_from(&plan);
+                if goods {
+                    self.pack(i, &plan, &picks);
+                }
                 amounts = plan;
             }
             Action::Donate { .. } if !goods => return Err(422),
@@ -502,5 +558,158 @@ mod tests {
         op.config.vehicles.clear();
         op.config.reserve = 100;
         assert_eq!(op.plan(1, Policy::Coverage).iter().sum::<u32>(), 12);
+    }
+    #[test]
+    fn cargo_conserves_batches_after_partial_delivery_and_damage() {
+        let mut c = Scenario::preset(4).unwrap();
+        let date = c.date.offset(4).unwrap();
+        c.supplies[0].batches = vec![Batch {
+            expires: date,
+            amount: 350,
+        }];
+        let mut op = Operation::configured(3, c).unwrap();
+        assert_eq!(op.plan(0, Policy::Coverage), [250, 10, 140]);
+        send(&mut op, 0, Action::Dispatch).unwrap();
+        assert_eq!(send(&mut op, 0, Action::Receive { site: 0 }), Err(422));
+        assert_eq!(send(&mut op, 0, Action::Donate { amount: 1 }), Err(422));
+        send(&mut op, 0, Action::Depart).unwrap();
+        assert_eq!(send(&mut op, 0, Action::Depart), Err(422));
+        send(
+            &mut op,
+            0,
+            Action::Delay {
+                site: 0,
+                minutes: 80,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            send(
+                &mut op,
+                0,
+                Action::Settle {
+                    site: 0,
+                    delivered: 250,
+                    lost: 1
+                }
+            ),
+            Err(422)
+        );
+        send(
+            &mut op,
+            0,
+            Action::Settle {
+                site: 0,
+                delivered: 200,
+                lost: 5,
+            },
+        )
+        .unwrap();
+        assert_eq!(op.resources[0].stock, 45);
+        assert_eq!(
+            op.resources[0].batches,
+            vec![Batch {
+                expires: date,
+                amount: 45
+            }]
+        );
+        assert_eq!(op.resources[0].received[0], 300);
+        assert_eq!(send(&mut op, 0, Action::Receive { site: 0 }), Err(422));
+        for site in [1, 2] {
+            send(&mut op, 0, Action::Receive { site }).unwrap();
+        }
+        assert!(!op.route_busy());
+        assert_eq!(
+            op.chain.spent,
+            op.chain.runs[0].legs.iter().map(|l| l.cents).sum::<u64>()
+        );
+    }
+    #[test]
+    fn trip_and_cost_limits_keep_inactive_or_unsuitable_vehicles_out() {
+        let mut c = Scenario::preset(4).unwrap();
+        c.network.as_mut().unwrap().cold[0] = true;
+        let mut op = Operation::configured(3, c).unwrap();
+        assert_eq!(op.plan(0, Policy::Coverage)[1], 0);
+        for r in &mut op.config.network.as_mut().unwrap().routes {
+            r.vehicle = Some(0)
+        }
+        op.config.vehicles[0].trips = 1;
+        assert_eq!(
+            op.plan(0, Policy::Coverage)
+                .iter()
+                .filter(|n| **n > 0)
+                .count(),
+            1
+        );
+        op.config.network.as_mut().unwrap().budget_usd = 0;
+        assert_eq!(send(&mut op, 0, Action::Dispatch), Err(422));
+        assert_eq!(op.resources[0].stock, 400);
+    }
+    #[test]
+    fn procurement_reserves_money_and_space_and_requires_due_date() {
+        let mut op = Operation::start(4).unwrap();
+        send(
+            &mut op,
+            0,
+            Action::Order {
+                vendor: 0,
+                amount: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!((op.chain.spent, op.inbound(0)), (2250, 50));
+        let receive = Action::Restock {
+            order: 0,
+            expires: None,
+        };
+        assert_eq!(send(&mut op, 0, receive), Err(422));
+        assert_eq!(send(&mut op, 0, Action::Donate { amount: 9600 }), Err(422));
+        send(&mut op, 0, Action::Advance).unwrap();
+        send(&mut op, 0, receive).unwrap();
+        assert_eq!(op.resources[0].stock, 450);
+        assert_eq!(send(&mut op, 0, receive), Err(422));
+        send(
+            &mut op,
+            0,
+            Action::Order {
+                vendor: 0,
+                amount: 10,
+            },
+        )
+        .unwrap();
+        send(&mut op, 0, Action::CancelOrder { order: 1 }).unwrap();
+        assert_eq!((op.chain.spent, op.inbound(0)), (2250, 0));
+    }
+    #[test]
+    fn expired_in_transit_is_not_deliverable() {
+        let mut c = Scenario::preset(4).unwrap();
+        c.supplies[0].batches = vec![Batch {
+            expires: c.date,
+            amount: 400,
+        }];
+        let mut op = Operation::configured(3, c).unwrap();
+        send(&mut op, 0, Action::Dispatch).unwrap();
+        send(&mut op, 0, Action::Depart).unwrap();
+        send(
+            &mut op,
+            0,
+            Action::Delay {
+                site: 0,
+                minutes: 1440,
+            },
+        )
+        .unwrap();
+        assert_eq!(send(&mut op, 0, Action::Receive { site: 0 }), Err(422));
+        send(
+            &mut op,
+            0,
+            Action::Settle {
+                site: 0,
+                delivered: 0,
+                lost: 250,
+            },
+        )
+        .unwrap();
+        assert_eq!(op.resources[0].stock, 0);
     }
 }

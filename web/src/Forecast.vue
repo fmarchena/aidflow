@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ArrowRight, ChartNoAxesCombined, CircleAlert } from "lucide-vue-next";
+import RouteTable from "./RouteTable.vue";
 import Availability from "./Availability.vue";
 import { display, service, limits, sum, pct, type T } from "./scenario";
 import type { Snapshot } from "./api";
@@ -106,6 +107,7 @@ const num = (n: number) => n.toLocaleString(props.t("es-PA", "en-US"));
         <span>{{ c.name }}</span><b>{{ num(c.value) }}</b>
       </div>
     </div>
+    <RouteTable :state="preview" :index="selected" :t="t" />
     <p v-if="result.bound.held">
       {{ t("En reserva", "Held back") }} · {{ num(result.bound.held) }}
       {{ result.unit }}
