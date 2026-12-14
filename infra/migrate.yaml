@@ -1,0 +1,59 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: aidflow-migrate-RELEASE_ID, namespace: aidflow}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 120
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata: {labels: {db-client: "yes"}}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - {name: storage, emptyDir: {sizeLimit: 32Mi}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+      initContainers:
+        - name: wait-for-db
+          image: docker.io/library/postgres@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+          command: ["sh", "-c", "until pg_isready -h postgres -U aidflow -d aidflow; do sleep 2; done"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 20m, memory: 16Mi}
+            limits: {cpu: 150m, memory: 64Mi}
+      containers:
+        - name: api
+          image: AIDFLOW_IMAGE
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef: {name: api}
+          env:
+            - {name: APP_ENV, value: production}
+            - {name: APP_URL, value: "AIDFLOW_ORIGIN"}
+            - {name: APP_DEBUG, value: "false"}
+            - {name: DB_CONNECTION, value: postgres}
+            - {name: SERVER_HOST, value: "0.0.0.0"}
+            - {name: SERVER_PORT, value: "8080"}
+            - {name: SERVER_MAX_CONNECTIONS, value: "256"}
+            - {name: LOG_CHANNEL, value: stderr}
+            - {name: CACHE_STORE, value: memory}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 60m, memory: 64Mi}
+            limits: {cpu: 400m, memory: 200Mi}
+          volumeMounts:
+            - {name: storage, mountPath: /app/storage}
+            - {name: tmp, mountPath: /tmp}
+          args: ["migrate", "--force"]

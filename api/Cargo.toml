@@ -1,0 +1,20 @@
+[package]
+name="aidflow"
+version="0.1.0"
+edition="2024"
+rust-version="1.99"
+publish=false
+
+[dependencies]
+laravel-rust={version="=0.3.0",features=["database-postgres"]}
+serde={version="1", features=["derive"]}
+serde_json="1"
+tokio={version="1",features=["macros","rt-multi-thread"]}
+uuid={version="1",features=["v4","serde"]}
+
+[profile.dev]
+debug=0
+[profile.release]
+opt-level=1
+strip=true
+codegen-units=128

@@ -1,0 +1,4 @@
+Mon Dec 14 01:02:33 UTC 2026
+https://github.com/aws/agent-toolkit-for-aws.git
+3d2612997c6e4d2741f9d9c01f26d24590cbd8aa
+38837c007b7da897c8f87b6e5fddc9a0ae2149aeace2c375c3843be6e60ed1cd  .agents/skills/aws-amplify/SKILL.md

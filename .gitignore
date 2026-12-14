@@ -1,0 +1,12 @@
+.agents/
+.env*
+!.env.example
+**/node_modules
+**/dist
+**/target
+**/.amplify/
+**/.secrets/
+.DS_Store
+*.log
+*.pem
+*.key

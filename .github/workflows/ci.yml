@@ -1,0 +1,50 @@
+name: Validate AidFlow
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: aidflow
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aidflow"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build web
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Test API
+        working-directory: api
+        env:
+          APP_ENV: local
+          APP_URL: http://localhost:8000
+          DB_CONNECTION: postgres
+          DATABASE_URL: postgres://postgres@127.0.0.1:55432/aidflow
+          CACHE_STORE: memory
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+          export RUSTUP_TOOLCHAIN=1.100.1
+          export APP_KEY="base64:$(openssl rand -base64 32)"
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo run --locked -- migrate
+          cargo run --locked &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 12 --retry-delay 1 --retry-connrefused --fail http://127.0.0.1:8000/api/aidflow/ready
+          API=http://127.0.0.1:8000/api/aidflow node tests/flow.mjs
