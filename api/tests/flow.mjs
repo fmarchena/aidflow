@@ -48,7 +48,7 @@ console.log(
 );
 
 const { data: templates } = await call("templates");
-assert.equal(templates.length, 3);
+assert.equal(templates.length, 4);
 const config = templates[0];
 config.name = "Prueba de reparto";
 config.communities.push({
@@ -125,4 +125,75 @@ assert.equal(
 );
 console.log(
   "OK · custom catalogs, logistics, preview parity, saved configuration, validation and shared fleet",
+);
+
+// The shelter uses two independent pools. Four volunteers can provide twelve hours.
+const shelter = templates[3];
+const currentDay = shelter.date;
+const verified = await call("preview", shelter);
+assert.equal(verified.status, 200);
+const { availability } = verified.data;
+assert.deepEqual(
+  [
+    availability[0].usable,
+    availability[0].expired,
+    availability[0].short_dated,
+    availability[0].soon,
+    availability[0].undated,
+  ],
+  [65, 10, 15, 35, 10],
+);
+assert.equal(availability[1].usable, 12);
+assert.equal(
+  (await call("preview", { ...shelter, date: "2026-02-29" })).status,
+  422,
+);
+const { data: trial } = await call("simulations", shelter);
+let now = trial;
+async function perform(resource, action, status = 200) {
+  const result = await call(
+    "events",
+    { resource, revision: now.history.length, id: randomUUID(), action },
+    trial.token,
+  );
+  assert.equal(result.status, status);
+  if (status === 200) now = result.data;
+}
+await perform(
+  0,
+  {
+    type: "dated_donation",
+    amount: 10,
+    expires: shelter.supplies[0].batches[0].expires,
+  },
+  422,
+);
+await perform(0, {
+  type: "dated_donation",
+  amount: 5,
+  expires: shelter.supplies[0].batches[2].expires,
+});
+await perform(0, { type: "discard_expired" });
+assert.equal(now.resources[0].stock, 85);
+await perform(0, { type: "dispatch" });
+assert.deepEqual(
+  now.history.at(-1).picks.map((b) => b.amount),
+  [40, 20],
+);
+assert.equal(now.resources[0].stock, 15);
+await perform(1, { type: "dispatch" });
+assert.equal(now.resources[1].used_hours, 12);
+await perform(1, { type: "advance" }, 422);
+for (const i of [0, 1])
+  for (let j = 0; j < 3; j++)
+    if (now.resources[i].transit[j])
+      await perform(i, { type: "receive", site: j });
+await perform(1, { type: "dispatch" }, 422);
+await perform(0, { type: "advance" });
+assert.notEqual(now.day, currentDay);
+assert.equal(now.availability[1].usable, 12);
+assert.equal(now.availability[0].short_dated, 15);
+assert.deepEqual((await call("operation", null, trial.token)).data, now);
+console.log(
+  "OK · expiry rules, date validation, batch ledger, daily support allocation and day rollover",
 );

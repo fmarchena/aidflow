@@ -2,6 +2,9 @@
 import { computed, ref, watch } from "vue";
 import {
   LayoutDashboard,
+  CalendarDays,
+  UsersRound,
+  CalendarPlus,
   LibraryBig,
   SlidersHorizontal,
   History,
@@ -38,9 +41,12 @@ import {
 import { useOperation } from "./useOperation";
 import Terrain from "./Terrain.vue";
 import type { Action, Log } from "./api";
+import Availability from "./Availability.vue";
 import Catalogs from "./Catalogs.vue";
 import {
   display,
+  dayLabel,
+  service,
   policyNotes,
   policyNames,
   pct,
@@ -109,6 +115,31 @@ watch(
   },
   { flush: "sync" },
 );
+const expiry = ref("");
+const human = computed(
+  () => !!state.value && service(state.value.config.supplies[index.value]),
+);
+const stats = computed(() => state.value!.availability[index.value]);
+const pending = computed(() =>
+  state.value!.resources.some((x) => sum(x.transit) > 0),
+);
+const nextDay = computed(() => {
+  if (!state.value) return "";
+  const when = new Date(state.value.day + "T00:00:00Z");
+  when.setUTCDate(when.getUTCDate() + 1);
+  return when.toISOString().slice(0, 10);
+});
+const changesTomorrow = computed(() =>
+  sum(
+    state.value!.resources.map((x) =>
+      sum(
+        x.batches
+          .filter((b) => b.expires === state.value!.day)
+          .map((b) => (b.amount > 0 ? 1 : 0)),
+      ),
+    ),
+  ),
+);
 const resource = computed(() => state.value!.resources[index.value]);
 const remaining = computed(
   () =>
@@ -123,7 +154,12 @@ const need = computed(() => sum(resource.value.need)),
 const transit = computed(() => sum(resource.value.transit));
 const projected = computed(() => transit.value || sum(plan.value));
 const fleet = computed(() =>
-  state.value!.resources.findIndex((r) => sum(r.transit) > 0),
+  human.value
+    ? -1
+    : state.value!.resources.findIndex(
+        (r, i) =>
+          !service(state.value!.config.supplies[i]) && sum(r.transit) > 0,
+      ),
 );
 const bound = computed(() => limits(state.value!, index.value, t));
 async function launch(config: Config) {
@@ -184,7 +220,8 @@ function open(type: string, i = 0) {
   reviewed.value = state.value?.history.length ?? 0;
   error.value = 0;
   site.value = i;
-  amount.value = type === "donate" ? 100 : 50;
+  expiry.value = "";
+  amount.value = type === "donate" ? 100 : human.value ? 1 : 50;
   choice.value = state.value?.scenario === 3 ? 0 : (state.value?.scenario ?? 0);
   modal.value = type;
   box.value?.showModal();
@@ -201,11 +238,21 @@ function notify(s: string) {
   timer = window.setTimeout(() => (notice.value = ""), 3200);
 }
 const actions = computed(() => ({
+  advance: t("Nuevo día", "New day"),
+  discard_expired: t("Retiro de vencidos", "Expired stock removed"),
+  dated_donation: t("Donación por lote", "Dated donation"),
   donate: t("Donación recibida", "Donation received"),
   need: t("Necesidad registrada", "Need recorded"),
   dispatch: t("Envío en camino", "Shipment dispatched"),
   receive: t("Entrega confirmada", "Delivery confirmed"),
 }));
+function actionName(type: Action["type"], i: number) {
+  if (state.value && service(state.value.config.supplies[i])) {
+    if (type === "dispatch") return t("Horas asignadas", "Hours assigned");
+    if (type === "receive") return t("Apoyo confirmado", "Support confirmed");
+  }
+  return actions.value[type];
+}
 async function submit() {
   if (modal.value === "reset") {
     if (choice.value >= 3) {
@@ -223,7 +270,14 @@ async function submit() {
     return;
   }
   if (
-    ["dispatch", "receive", "need", "donate"].includes(modal.value) &&
+    [
+      "dispatch",
+      "receive",
+      "need",
+      "donate",
+      "discard_expired",
+      "advance",
+    ].includes(modal.value) &&
     state.value?.history.length !== reviewed.value
   ) {
     close();
@@ -232,8 +286,20 @@ async function submit() {
   }
   let action: Action;
   switch (modal.value) {
+    case "advance":
+      action = { type: "advance" };
+      break;
+    case "discard_expired":
+      action = { type: "discard_expired" };
+      break;
     case "donate":
-      action = { type: "donate", amount: amount.value };
+      action = expiry.value
+        ? {
+            type: "dated_donation",
+            amount: amount.value,
+            expires: expiry.value,
+          }
+        : { type: "donate", amount: amount.value };
       break;
     case "need":
       action = { type: "need", site: site.value, amount: amount.value };
@@ -250,44 +316,79 @@ async function submit() {
   }
   if (await change(index.value, action)) {
     close();
-    notify(actions.value[action.type]);
+    notify(actionName(action.type, index.value));
     if (action.type === "dispatch" && innerWidth < 820)
       document.querySelector("#plan")?.scrollIntoView({ block: "center" });
   }
 }
 const titles = computed<Record<string, string>>(() => ({
+  advance: t("Avanzar un día", "Advance one day"),
+  discard_expired: t("Retirar vencidos", "Remove expired stock"),
   compare: t("Comparar repartos", "Compare allocations"),
   donate: t("Registrar donación", "Record donation"),
   need: t("Registrar necesidad", "Record need"),
-  dispatch: t("Aprobar distribución", "Approve distribution"),
-  receive: t("Confirmar entrega", "Confirm delivery"),
+  dispatch: human.value
+    ? t("Asignar apoyo humano", "Assign support")
+    : t("Aprobar distribución", "Approve distribution"),
+  receive: human.value
+    ? t("Confirmar horas", "Confirm hours")
+    : t("Confirmar entrega", "Confirm delivery"),
   reset: t("Nueva simulación", "New simulation"),
   help: t("Cómo funciona AidFlow", "How AidFlow works"),
   site: sites.value[site.value],
 }));
 const description = (row: Log) => {
   const a = row.event.action;
-  if (a.type === "dispatch")
-    return row.amounts.map((x, i) => sites.value[i] + " +" + x).join(" · ");
-  return a.type === "donate"
-    ? t("Centro de acopio", "Relief hub")
-    : sites.value[a.site];
+  const pieces = (row.picks ?? []).map((x) => x.expires + " × " + x.amount);
+  const stamp = row.day ? [dayLabel(row.day, t)] : [];
+  switch (a.type) {
+    case "advance":
+      return [...stamp, t("Disponibilidad renovada", "Shifts renewed")].join(
+        " · ",
+      );
+    case "dispatch":
+      return [
+        ...stamp,
+        ...row.amounts.flatMap((x, i) =>
+          x ? [sites.value[i] + " +" + x] : [],
+        ),
+        ...pieces,
+      ].join(" · ");
+    case "discard_expired":
+      return [...stamp, ...pieces].join(" · ");
+    case "dated_donation":
+      return [...stamp, t("Vence ", "Expires ") + a.expires].join(" · ");
+    case "donate":
+      return [...stamp, t("Sin caducidad", "No expiry")].join(" · ");
+    default:
+      return [...stamp, sites.value[a.site]].join(" · ");
+  }
 };
-const quantity = (row: Log) =>
-  qty(
-    row.event.action.type === "donate"
-      ? row.event.action.amount
-      : sum(row.amounts),
+const quantity = (row: Log) => {
+  const a = row.event.action;
+  if (a.type === "advance") return "—";
+  return qty(
+    a.type === "donate" || a.type === "dated_donation"
+      ? a.amount
+      : a.type === "discard_expired"
+        ? sum((row.picks ?? []).map((b) => b.amount))
+        : sum(row.amounts),
     row.event.resource,
   );
+};
+function eventResource(row: Log) {
+  return row.event.action.type === "advance"
+    ? t("Calendario", "Calendar")
+    : names.value[row.event.resource];
+}
 function downloadReport() {
   const lines = [
     ["#", "UTC", "Action", "Resource", "Quantity", "Details"],
     ...state.value!.history.map((row, i) => [
       String(i + 1),
       new Date(row.at * 1000).toISOString(),
-      actions.value[row.event.action.type],
-      names.value[row.event.resource],
+      actionName(row.event.action.type, row.event.resource),
+      eventResource(row),
       quantity(row),
       description(row),
     ]),
@@ -327,11 +428,17 @@ const metrics = computed(
     [
       [Boxes, t("Necesidad total", "Total needed"), qty(need.value)],
       [
-        Warehouse,
-        t("En almacén", "Available stock"),
-        qty(resource.value.stock),
+        human.value ? UsersRound : Warehouse,
+        human.value
+          ? t("Horas libres", "Hours left")
+          : t("Disponible", "Available stock"),
+        qty(stats.value.usable),
       ],
-      [Truck, t("En camino", "In transit"), qty(transit.value)],
+      [
+        human.value ? HeartHandshake : Truck,
+        human.value ? t("Asignadas", "Assigned") : t("En camino", "In transit"),
+        qty(transit.value),
+      ],
       [
         ChartPie,
         t("Cobertura real", "Actual coverage"),
@@ -413,7 +520,10 @@ const metrics = computed(
           <button class="secondary" @click="open('reset')">
             <RotateCcw />{{ display(state.config.name, t) }}<ChevronDown />
           </button>
-          <button class="primary" v-if="!tab" @click="open('donate')">
+          <button class="primary" v-if="!tab && human" @click="open('need')">
+            <Plus />{{ t("Solicitar apoyo", "Request support") }}
+          </button>
+          <button class="primary" v-else-if="!tab" @click="open('donate')">
             <Plus />{{ t("Nueva donación", "New donation") }}
           </button>
           <button
@@ -441,7 +551,11 @@ const metrics = computed(
                 @click="index = i"
               >
                 <component
-                  :is="icons.get(state.config.supplies[i].name) ?? Boxes"
+                  :is="
+                    service(state.config.supplies[i])
+                      ? UsersRound
+                      : (icons.get(state.config.supplies[i].name) ?? Boxes)
+                  "
                 />{{ n
                 }}<i v-if="sum(state.resources[i].transit)" class="dot" />
               </button>
@@ -467,6 +581,39 @@ const metrics = computed(
               ></div>
             </div>
           </div>
+          <div class="live-calendar">
+            <div class="clock-row">
+              <span
+                ><CalendarDays /> {{ t("Día simulado", "Simulation day") }} ·
+                <b>{{ dayLabel(state.day, t) }}</b></span
+              >
+              <button
+                v-if="stats.expired"
+                class="text discard"
+                @click="open('discard_expired')"
+                :disabled="busy"
+              >
+                {{ t("Retirar vencidos", "Remove expired") }} ·
+                {{ qty(stats.expired) }}
+              </button>
+              <button
+                class="text advance"
+                :disabled="pending || busy || state.day === '9999-12-31'"
+                @click="open('advance')"
+              >
+                <CalendarPlus />{{ t("Avanzar un día", "Advance one day") }}
+              </button>
+            </div>
+            <p v-if="pending">
+              {{
+                t(
+                  "Confirma todas las entregas y las horas asignadas para avanzar de día.",
+                  "Confirm pending deliveries and assigned hours before advancing the day.",
+                )
+              }}
+            </p>
+            <Availability :state="state" :index="index" :t="t" />
+          </div>
         </section>
         <div class="board">
           <section class="panel map">
@@ -484,10 +631,16 @@ const metrics = computed(
                 />
                 <button
                   class="depot"
-                  @click="open('donate')"
-                  :title="t('Centro de acopio', 'Relief hub')"
+                  @click="human ? (tab = 2) : open('donate')"
+                  :title="
+                    human
+                      ? t('Brigadas', 'Teams')
+                      : t('Centro de acopio', 'Relief hub')
+                  "
                 >
-                  <Warehouse /><span>{{ t("Acopio", "Hub") }}</span>
+                  <UsersRound v-if="human" /><Warehouse v-else /><span>{{
+                    human ? t("Brigadas", "Teams") : t("Acopio", "Hub")
+                  }}</span>
                 </button>
                 <button
                   v-for="(s, i) in sites"
@@ -553,10 +706,16 @@ const metrics = computed(
           <section class="panel allocation" id="plan">
             <div class="panel-title">
               <h2>
-                <component :is="transit ? Truck : HandHeart" />{{
-                  transit
-                    ? t("Entregas en camino", "In transit")
-                    : t("Plan de distribución", "Allocation plan")
+                <component
+                  :is="human ? UsersRound : transit ? Truck : HandHeart"
+                />{{
+                  human
+                    ? transit
+                      ? t("Horas asignadas", "Assigned hours")
+                      : t("Plan de apoyo", "Support plan")
+                    : transit
+                      ? t("Entregas en camino", "In transit")
+                      : t("Plan de distribución", "Allocation plan")
                 }}
               </h2>
               <button
@@ -570,10 +729,15 @@ const metrics = computed(
             <p class="explanation">
               {{
                 transit
-                  ? t(
-                      "Confirma cada recepción para actualizar el mapa.",
-                      "Confirm each receipt to update the map.",
-                    )
+                  ? human
+                    ? t(
+                        "Confirma el trabajo realizado en cada comunidad.",
+                        "Confirm hours worked in each community.",
+                      )
+                    : t(
+                        "Confirma cada recepción para actualizar el mapa.",
+                        "Confirm each receipt to update the map.",
+                      )
                   : fleet >= 0
                     ? t(
                         "La flota está en ruta. Confirma las entregas pendientes.",
@@ -608,7 +772,12 @@ const metrics = computed(
                     v-if="transit && suggestion(i)"
                     @click="open('receive', i)"
                   >
-                    {{ t("Recibir", "Receive") }} {{ qty(suggestion(i)) }}
+                    {{
+                      human
+                        ? t("Confirmar", "Confirm")
+                        : t("Recibir", "Receive")
+                    }}
+                    {{ qty(suggestion(i)) }}
                     <Check />
                   </button>
                   <b
@@ -648,10 +817,17 @@ const metrics = computed(
                 <b>{{ pct(received + projected, need) }}%</b></strong
               >
             </div>
-            <div class="constraint" v-if="fleet < 0 && received < need">
+            <div
+              class="constraint"
+              v-if="!transit && fleet < 0 && received < need"
+            >
               <span
-                >{{ t("Límite del envío", "Shipment limit") }} ·
-                {{ bound.reason }}</span
+                >{{
+                  human
+                    ? t("Límite de atención", "Support limit")
+                    : t("Límite del envío", "Shipment limit")
+                }}
+                · {{ bound.reason }}</span
               ><b>{{ qty(bound.min) }}</b>
             </div>
             <button
@@ -664,7 +840,30 @@ const metrics = computed(
             </button>
             <button
               v-else-if="
-                !transit && !projected && received < need && resource.stock > 0
+                human &&
+                !transit &&
+                !projected &&
+                received < need &&
+                stats.hours > 0 &&
+                !stats.usable
+              "
+              class="secondary full"
+              :disabled="pending || busy || state.day === '9999-12-31'"
+              @click="open('advance')"
+            >
+              <CalendarPlus />{{
+                t(
+                  "Turno agotado · Avanzar un día",
+                  "Shift used · Advance one day",
+                )
+              }}
+            </button>
+            <button
+              v-else-if="
+                !transit &&
+                !projected &&
+                received < need &&
+                (human || stats.usable > 0)
               "
               class="secondary full"
               @click="tab = 2"
@@ -683,7 +882,9 @@ const metrics = computed(
                 received === need
                   ? t("Necesidad cubierta", "Need fulfilled")
                   : projected
-                    ? t("Revisar envío", "Review dispatch") +
+                    ? (human
+                        ? t("Asignar horas", "Assign hours")
+                        : t("Revisar envío", "Review dispatch")) +
                       " · " +
                       qty(projected)
                     : t("Registrar donación", "Record donation")
@@ -737,8 +938,8 @@ const metrics = computed(
           /></span>
           <div>
             <b
-              >{{ actions[row.event.action.type] }} ·
-              {{ names[row.event.resource] }}</b
+              >{{ actionName(row.event.action.type, row.event.resource) }} ·
+              {{ eventResource(row) }}</b
             >
             <p>{{ description(row) }}</p>
           </div>
@@ -786,7 +987,16 @@ const metrics = computed(
         <label
           >{{ t("Recurso", "Resource")
           }}<select v-model="index">
-            <option v-for="(n, i) in names" :key="i" :value="i">{{ n }}</option>
+            <option
+              v-for="(n, i) in names"
+              :key="i"
+              :value="i"
+              :disabled="
+                modal === 'donate' && service(state.config.supplies[i])
+              "
+            >
+              {{ n }}
+            </option>
           </select></label
         >
         <label v-if="modal === 'need'"
@@ -814,6 +1024,39 @@ const metrics = computed(
             :max="remaining"
             v-model.number="amount"
         /></label>
+        <label v-if="modal === 'donate'"
+          >{{ t("Caducidad del lote", "Batch expiration")
+          }}<input
+            type="date"
+            name="donation-date"
+            :min="state.day"
+            max="9999-12-31"
+            v-model="expiry"
+        /></label>
+        <p v-if="modal === 'donate'">
+          {{
+            t(
+              "Deja la fecha vacía solo para productos sin caducidad. Las cantidades con igual fecha se agrupan.",
+              "Leave blank only for goods without an expiry date. Quantities expiring on the same day are grouped.",
+            )
+          }}
+        </p>
+        <p
+          v-if="
+            modal === 'donate' &&
+            expiry &&
+            resource.batches.length >= 12 &&
+            !resource.batches.some((b) => b.expires === expiry)
+          "
+          class="warning"
+        >
+          {{
+            t(
+              "Ya hay 12 fechas. Elige una existente o retira lotes vencidos.",
+              "12 dates already recorded. Choose an existing date or remove expired stock.",
+            )
+          }}
+        </p>
         <p>
           {{
             modal === "donate"
@@ -827,6 +1070,43 @@ const metrics = computed(
                 )
           }}
         </p>
+      </template>
+      <template v-else-if="modal === 'advance'">
+        <p>{{ dayLabel(state.day, t) }} → {{ dayLabel(nextDay, t) }}</p>
+        <p>
+          {{
+            t(
+              "Las brigadas recuperarán sus horas diarias. Se revisará la vigencia de todos los lotes y se conservarán las entregas confirmadas.",
+              "Teams will renew their daily hours. All batch dates will be checked and confirmed receipts preserved.",
+            )
+          }}
+        </p>
+        <p v-if="changesTomorrow">
+          {{
+            t(
+              "Lotes que vencerán al cambiar de día",
+              "Batches expiring as the day changes",
+            )
+          }}
+          · {{ changesTomorrow }}
+        </p>
+      </template>
+      <template v-else-if="modal === 'discard_expired'">
+        <p>
+          {{
+            t(
+              "Se descontarán del inventario y quedarán registrados en Actividad.",
+              "Expired quantities will leave stock and remain in the activity log.",
+            )
+          }}
+        </p>
+        <div
+          class="detail"
+          v-for="b in resource.batches.filter((b) => b.expires < state!.day)"
+          :key="b.expires"
+        >
+          {{ dayLabel(b.expires, t) }}<b>{{ qty(b.amount) }}</b>
+        </div>
       </template>
       <template v-else-if="modal === 'reset'"
         ><p>
@@ -893,27 +1173,57 @@ const metrics = computed(
       <template v-else-if="modal === 'dispatch'"
         ><p>
           {{
-            t(
-              "Revisa el reparto antes de sacar los recursos del almacén.",
-              "Review allocations before supplies leave the hub.",
-            )
+            human
+              ? t(
+                  "Las horas se reservan ahora. Confirma la atención después de realizarla.",
+                  "Hours are reserved now. Confirm support after it is provided.",
+                )
+              : t(
+                  "Revisa el reparto antes de sacar los recursos del almacén.",
+                  "Review allocations before supplies leave the hub.",
+                )
           }}
         </p>
         <div class="detail" v-for="(s, i) in sites" :key="s">
           {{ s }} <b>{{ qty(plan[i]) }}</b>
         </div>
+        <template v-if="!human && resource.batches.length">
+          <p class="subhead">
+            {{ t("Salida por caducidad", "Allocation by expiry") }}
+          </p>
+          <div class="detail" v-for="b in stats.picks" :key="b.expires">
+            {{ dayLabel(b.expires, t) }}<b>{{ qty(b.amount) }}</b>
+          </div>
+          <div
+            class="detail"
+            v-if="sum(plan) > sum(stats.picks.map((b) => b.amount))"
+          >
+            {{ t("Sin caducidad", "No expiry")
+            }}<b>{{
+              qty(sum(plan) - sum(stats.picks.map((b) => b.amount)))
+            }}</b>
+          </div>
+        </template>
         <div class="detail">
-          {{ t("Saldo en almacén", "Stock remaining")
-          }}<b>{{ qty(resource.stock - sum(plan)) }}</b>
+          {{
+            human
+              ? t("Horas libres al asignar", "Hours remaining")
+              : t("Disponible después", "Available after dispatch")
+          }}<b>{{ qty(stats.usable - sum(plan)) }}</b>
         </div></template
       >
       <template v-else-if="modal === 'receive'"
         ><p>
           {{
-            t(
-              "Confirma que la comunidad recibió el envío completo.",
-              "Confirm the community received the full shipment.",
-            )
+            human
+              ? t(
+                  "Confirma que se prestaron todas las horas asignadas.",
+                  "Confirm that all assigned hours were worked.",
+                )
+              : t(
+                  "Confirma que la comunidad recibió el envío completo.",
+                  "Confirm the community received the full shipment.",
+                )
           }}
         </p>
         <div class="detail">
@@ -980,7 +1290,15 @@ const metrics = computed(
       <button
         v-else
         class="primary full"
-        :disabled="busy || (['need', 'donate'].includes(modal) && !remaining)"
+        :disabled="
+          busy ||
+          (['need', 'donate'].includes(modal) && !remaining) ||
+          (modal === 'advance' && pending) ||
+          (modal === 'donate' &&
+            !!expiry &&
+            resource.batches.length >= 12 &&
+            !resource.batches.some((b) => b.expires === expiry))
+        "
       >
         {{
           busy
@@ -990,7 +1308,9 @@ const metrics = computed(
               : modal === "help"
                 ? t("Entendido", "Got it")
                 : modal === "dispatch"
-                  ? t("Enviar recursos", "Dispatch supplies")
+                  ? human
+                    ? t("Asignar horas", "Assign hours")
+                    : t("Enviar recursos", "Dispatch supplies")
                   : modal === "reset"
                     ? choice >= 3
                       ? t("Retomar sesión", "Resume session")
@@ -1003,3 +1323,60 @@ const metrics = computed(
   </dialog>
   <div v-if="notice" class="toast" role="status"><Check />{{ notice }}</div>
 </template>
+
+<style scoped>
+.live-calendar {
+  border-top: 1px solid var(--line);
+  padding: 10px 22px;
+}
+.clock-row,
+.clock-row span {
+  display: flex;
+  align-items: center;
+  gap: 8px 15px;
+  flex-wrap: wrap;
+}
+.clock-row span {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.clock-row b {
+  color: var(--ink);
+}
+.clock-row button {
+  min-height: 32px;
+}
+.advance {
+  margin-left: auto;
+}
+.discard {
+  color: #9e4131;
+}
+.live-calendar p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.subhead {
+  margin: 14px 0 8px;
+  font-weight: 600;
+}
+@media (max-width: 680px) {
+  .live-calendar {
+    padding: 12px;
+  }
+  .clock-row {
+    gap: 6px 15px;
+  }
+  .clock-row span {
+    width: 100%;
+  }
+  .advance {
+    margin: 0;
+  }
+  .clock-row button {
+    font-size: 12px;
+  }
+}
+</style>

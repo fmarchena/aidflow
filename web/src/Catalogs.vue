@@ -22,6 +22,8 @@ import {
 import { ApiError, request, templates, type Snapshot } from "./api";
 import {
   display,
+  roles,
+  service,
   policyNames,
   policyNotes,
   fromCurrent,
@@ -50,8 +52,8 @@ const categories = computed(() => ({
     icon: Boxes,
     max: 10,
     tip: t(
-      "Define la unidad, su peso y las cantidades por comunidad. Las existencias excluyen lo ya entregado.",
-      "Set units, weights and quantities per community. Stock excludes previous deliveries.",
+      "Agrega productos por lote o apoyo humano en horas. Cada especialidad tiene una sola demanda por comunidad.",
+      "Add goods by batch or support in hours. Each specialty has one request per community.",
     ),
   },
   hubs: {
@@ -77,8 +79,8 @@ const categories = computed(() => ({
     icon: UsersRound,
     max: 12,
     tip: t(
-      "Capacidad por envío de cada brigada según el número de personas y los kilos que puede procesar cada una.",
-      "Each team’s dispatch capacity depends on its size and the weight each volunteer can process.",
+      "Asigna una especialidad a cada brigada. Logística prepara productos y las demás aportan horas de atención por día.",
+      "Give each team one specialty. Logistics handles goods. Other teams provide daily support hours.",
     ),
   },
 }));
@@ -140,14 +142,18 @@ function recalculate() {
   fail.value = "";
   waiting.value = true;
   if (
+    !draft.value.date ||
+    !Number.isInteger(draft.value.shelf_days) ||
+    draft.value.shelf_days < 0 ||
+    draft.value.shelf_days > 30 ||
     !validName(draft.value.name) ||
     !Number.isInteger(draft.value.reserve) ||
     draft.value.reserve < 0 ||
     draft.value.reserve > 100
   ) {
     fail.value = t(
-      "Usa un nombre que empiece por letra o número y una reserva entera entre 0 y 100.",
-      "Start the name with a letter or number and use a whole reserve percentage from 0 to 100.",
+      "Revisa el nombre, la fecha, el margen de 0 a 30 días y la reserva de 0 a 100 %.",
+      "Check name, date, margin (0–30 days) and reserve (0–100%).",
     );
     waiting.value = false;
     return;
@@ -243,7 +249,7 @@ async function upload(e: Event) {
   loading.value = true;
   note.value = "";
   try {
-    if (f.size > 16384) throw Error();
+    if (f.size > 32768) throw Error();
     const c = JSON.parse(await f.text());
     if (!c || !Array.isArray(c.supplies) || !Array.isArray(c.communities))
       throw Error();
@@ -255,8 +261,8 @@ async function upload(e: Event) {
       e instanceof ApiError && e.status !== 422
         ? reason(e)
         : t(
-            "Archivo inválido. Elige una configuración JSON de AidFlow de hasta 16 KB.",
-            "Invalid file. Choose an AidFlow JSON configuration up to 16 KB.",
+            "Archivo inválido. Elige una configuración JSON de AidFlow de hasta 32 KB.",
+            "Invalid file. Choose an AidFlow JSON configuration up to 32 KB.",
           );
   } finally {
     loading.value = false;
@@ -290,9 +296,21 @@ function describe(k: Catalog, i: number) {
     }
     case "supplies": {
       const s = c.supplies[i];
+      if (service(s))
+        return (
+          roles(t)[s.role!] +
+          " · " +
+          t("Demanda ", "Demand ") +
+          sum(s.need) +
+          " h"
+        );
+
       return [
         s.stock + " " + display(s.unit, t) + " " + t("en almacén", "in stock"),
         s.grams + " g",
+        ...(s.batches?.length
+          ? [s.batches.length + t(" lotes", " batches")]
+          : []),
         t("Demanda ", "Demand ") + sum(s.need),
       ].join(" · ");
     }
@@ -313,6 +331,18 @@ function describe(k: Catalog, i: number) {
     }
     case "teams": {
       const s = c.teams[i];
+      if (service(s))
+        return (
+          roles(t)[s.role!] +
+          " · " +
+          s.people +
+          " × " +
+          s.hours +
+          " h · " +
+          s.people * s.hours! +
+          t(" h/día", " h/day")
+        );
+
       return (
         s.people +
         " " +
@@ -407,7 +437,16 @@ function jump() {
           </button>
         </div>
         <div v-if="!kind" class="params">
-          <h2>{{ t("Reglas de distribución", "Allocation rules") }}</h2>
+          <div class="line rules">
+            <h2>{{ t("Reglas de distribución", "Allocation rules") }}</h2>
+            <button
+              v-if="presets[3]"
+              class="text example"
+              @click="replace(presets[3])"
+            >
+              <UsersRound />{{ t("Probar refugio", "Try shelter") }}
+            </button>
+          </div>
           <label
             >{{ t("Nombre del escenario", "Scenario name")
             }}<input
@@ -416,6 +455,36 @@ function jump() {
               v-model.trim="draft.name"
               required
           /></label>
+          <div class="calendar">
+            <label
+              >{{ t("Fecha simulada", "Simulation date")
+              }}<input
+                type="date"
+                name="date"
+                min="1900-01-01"
+                max="9999-12-31"
+                v-model="draft.date"
+                required
+            /></label>
+            <label
+              >{{ t("Vigencia mínima en días", "Minimum remaining days")
+              }}<input
+                type="number"
+                name="shelf_days"
+                min="0"
+                max="30"
+                v-model.number="draft.shelf_days"
+                required
+            /></label>
+          </div>
+          <p class="datehint">
+            {{
+              t(
+                "Con 0 días puedes entregar un lote en su fecha de caducidad. Con 2, debe conservar al menos dos días de vigencia.",
+                "With 0 days, goods can ship on their expiry date. With 2, at least two days must remain.",
+              )
+            }}
+          </p>
           <label
             >{{ t("Método de reparto", "Allocation method")
             }}<select name="policy" v-model="draft.policy">
@@ -588,6 +657,29 @@ function jump() {
   </div>
 </template>
 <style scoped>
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 0 14px;
+}
+.calendar input {
+  min-width: 0;
+}
+.params p.datehint {
+  margin-bottom: 18px;
+}
+.params .rules h2 {
+  margin: 0;
+}
+.rules {
+  margin-bottom: 17px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.example {
+  min-height: 33px;
+}
+
 .draft-title {
   font-size: 13px;
   line-height: 1.45;

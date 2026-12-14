@@ -1,0 +1,126 @@
+{
+  "name": "Refugio comunitario",
+  "policy": "coverage",
+  "reserve": 0,
+  "date": "2026-12-14",
+  "shelf_days": 2,
+  "communities": [
+    {
+      "name": "El Valle",
+      "population": 125,
+      "priority": 2,
+      "wait_hours": 12,
+      "accessible": true
+    },
+    {
+      "name": "Santa Rosa",
+      "population": 75,
+      "priority": 1,
+      "wait_hours": 4,
+      "accessible": true
+    },
+    {
+      "name": "Río Claro",
+      "population": 50,
+      "priority": 3,
+      "wait_hours": 24,
+      "accessible": true
+    }
+  ],
+  "supplies": [
+    {
+      "name": "Alimentos",
+      "unit": "cajas",
+      "grams": 5000,
+      "stock": 90,
+      "batches": [
+        {
+          "expires": "2026-12-13",
+          "amount": 10
+        },
+        {
+          "expires": "2026-12-15",
+          "amount": 15
+        },
+        {
+          "expires": "2026-12-17",
+          "amount": 35
+        },
+        {
+          "expires": "2026-12-28",
+          "amount": 20
+        }
+      ],
+      "need": [90, 140, 70],
+      "received": [30, 55, 20]
+    },
+    {
+      "name": "Acompañamiento",
+      "unit": "h",
+      "grams": 0,
+      "stock": 0,
+      "role": "companionship",
+      "need": [14, 8, 10],
+      "received": [2, 2, 0]
+    },
+    {
+      "name": "Agua potable",
+      "unit": "L",
+      "grams": 1000,
+      "stock": 400,
+      "need": [500, 300, 200],
+      "received": [100, 200, 0]
+    },
+    {
+      "name": "Higiene",
+      "unit": "kits",
+      "grams": 1500,
+      "stock": 75,
+      "need": [75, 45, 80],
+      "received": [40, 10, 5]
+    }
+  ],
+  "hubs": [
+    {
+      "name": "Central",
+      "kg": 1500,
+      "active": true
+    }
+  ],
+  "vehicles": [
+    {
+      "name": "Camión 01",
+      "kg": 900,
+      "trips": 1,
+      "active": true
+    },
+    {
+      "name": "Camioneta 02",
+      "kg": 300,
+      "trips": 2,
+      "active": true
+    }
+  ],
+  "teams": [
+    {
+      "name": "Brigada Norte",
+      "people": 8,
+      "kg_per_person": 125,
+      "active": true
+    },
+    {
+      "name": "Brigada Sur",
+      "people": 4,
+      "kg_per_person": 125,
+      "active": true
+    },
+    {
+      "name": "Red de apoyo",
+      "people": 4,
+      "kg_per_person": 0,
+      "role": "companionship",
+      "hours": 3,
+      "active": true
+    }
+  ]
+}

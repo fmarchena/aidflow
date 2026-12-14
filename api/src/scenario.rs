@@ -1,3 +1,4 @@
+use crate::availability::{Batch, Day, Role, zero};
 use crate::operation::Resource;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -17,6 +18,10 @@ pub struct Scenario {
     pub name: String,
     pub policy: Policy,
     pub reserve: u32,
+    #[serde(default = "Day::today")]
+    pub date: Day,
+    #[serde(default)]
+    pub shelf_days: u32,
     pub communities: Vec<Community>,
     pub supplies: Vec<Supply>,
     pub hubs: Vec<Hub>,
@@ -39,6 +44,12 @@ pub struct Supply {
     pub unit: String,
     pub grams: u32,
     pub stock: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batches: Vec<Batch>,
+    #[serde(default, skip_serializing_if = "Role::goods")]
+    pub role: Role,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub used_hours: u32,
     pub need: Vec<u32>,
     pub received: Vec<u32>,
 }
@@ -63,6 +74,10 @@ pub struct Team {
     pub name: String,
     pub people: u32,
     pub kg_per_person: u32,
+    #[serde(default, skip_serializing_if = "Role::goods")]
+    pub role: Role,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub hours: u32,
     pub active: bool,
 }
 
@@ -121,6 +136,8 @@ impl Scenario {
             name: name.into(),
             policy: Policy::Coverage,
             reserve: 0,
+            date: Day::today(),
+            shelf_days: 0,
             communities: [
                 ("El Valle", 125, 2, 12),
                 ("Santa Rosa", 75, 1, 4),
@@ -147,6 +164,9 @@ impl Scenario {
                 unit: unit.into(),
                 grams,
                 stock,
+                batches: vec![],
+                role: Role::Logistics,
+                used_hours: 0,
                 need: need.to_vec(),
                 received: received.to_vec(),
             })
@@ -175,20 +195,61 @@ impl Scenario {
                     name: "Brigada Norte".into(),
                     people: 8,
                     kg_per_person: 125,
+                    role: Role::Logistics,
+                    hours: 0,
                     active: true,
                 },
                 Team {
                     name: "Brigada Sur".into(),
                     people: 4,
                     kg_per_person: 125,
+                    role: Role::Logistics,
+                    hours: 0,
                     active: true,
                 },
             ],
         })
     }
+    pub fn shelter() -> Self {
+        let mut c = Self::preset(0).expect("preset");
+        c.name = "Refugio comunitario".into();
+        c.shelf_days = 2;
+        c.supplies.swap(0, 1);
+        c.supplies[0].batches = [(-1, 10), (1, 15), (3, 35), (14, 20)]
+            .map(|(offset, amount)| Batch {
+                expires: c.date.offset(offset).expect("date in range"),
+                amount,
+            })
+            .to_vec();
+        c.supplies.insert(
+            1,
+            Supply {
+                name: "Acompañamiento".into(),
+                unit: "h".into(),
+                stock: 0,
+                grams: 0,
+                role: Role::Companionship,
+                used_hours: 0,
+                batches: vec![],
+                need: vec![14, 8, 10],
+                received: vec![2, 2, 0],
+            },
+        );
+        c.teams.push(Team {
+            name: "Red de apoyo".into(),
+            people: 4,
+            role: Role::Companionship,
+            kg_per_person: 0,
+            hours: 3,
+            active: true,
+        });
+        c
+    }
     pub fn validate(&self) -> Result<(), u16> {
         let n = self.communities.len();
+        let mut roles = HashSet::new();
         let valid = label(&self.name, 40)
+            && self.shelf_days <= 30
             && self.reserve <= 100
             && (1..=8).contains(&n)
             && (1..=10).contains(&self.supplies.len())
@@ -207,8 +268,8 @@ impl Scenario {
             })
             && self.supplies.iter().all(|s| {
                 label(&s.unit, 12)
-                    && (1..=100000).contains(&s.grams)
-                    && s.stock <= 10000
+                    && s.valid_supply()
+                    && (s.role.goods() || roles.insert(s.role))
                     && s.need.len() == n
                     && s.received.len() == n
                     && s.need
@@ -224,7 +285,7 @@ impl Scenario {
             && self
                 .teams
                 .iter()
-                .all(|t| (1..=500).contains(&t.people) && (1..=1000).contains(&t.kg_per_person));
+                .all(|t| (1..=500).contains(&t.people) && t.valid_shift());
         if valid { Ok(()) } else { Err(422) }
     }
     pub fn capacity(&self) -> Capacity {
@@ -238,7 +299,7 @@ impl Scenario {
         let teams: u32 = self
             .teams
             .iter()
-            .filter(|t| t.active)
+            .filter(|t| t.active && t.role.goods())
             .map(|t| t.kg_per_person * t.people)
             .sum();
         Capacity {
@@ -248,19 +309,24 @@ impl Scenario {
             limit: hubs.min(teams).min(vehicles),
         }
     }
-    pub fn plan(&self, r: &Resource, i: usize, policy: Policy) -> Vec<u32> {
-        let grams = self.supplies[i].grams;
-        let capacity = self.capacity();
-        // One item must fit in one vehicle. Each trip carries whole units.
-        let trips: u64 = self
-            .vehicles
-            .iter()
-            .filter(|v| v.active)
-            .map(|v| u64::from(v.kg * 1000 / grams) * u64::from(v.trips))
-            .sum();
-        let budget = u64::from(r.stock * (100 - self.reserve) / 100)
-            .min(u64::from(capacity.limit) * 1000 / u64::from(grams))
-            .min(trips);
+    pub fn plan(&self, r: &Resource, i: usize, policy: Policy, day: Day) -> Vec<u32> {
+        let available = self.available(r, i, day).usable;
+        let budget = if self.supplies[i].role.goods() {
+            let grams = self.supplies[i].grams;
+            let capacity = self.capacity();
+            // One item must fit in one vehicle. Each trip carries whole units.
+            let trips: u64 = self
+                .vehicles
+                .iter()
+                .filter(|v| v.active)
+                .map(|v| u64::from(v.kg * 1000 / grams) * u64::from(v.trips))
+                .sum();
+            u64::from(available * (100 - self.reserve) / 100)
+                .min(u64::from(capacity.limit) * 1000 / u64::from(grams))
+                .min(trips)
+        } else {
+            u64::from(available)
+        };
         let mut allocations = vec![0; r.need.len()];
         let weights: Vec<u64> = self
             .communities

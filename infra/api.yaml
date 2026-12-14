@@ -100,7 +100,7 @@ apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata: {namespace: aidflow, name: body}
 spec:
-  buffering: {maxRequestBodyBytes: 16384}
+  buffering: {maxRequestBodyBytes: 32768}
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware

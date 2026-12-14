@@ -1,3 +1,5 @@
+mod availability;
+use availability::Availability;
 mod operation;
 mod scenario;
 use scenario::{Capacity, Policy, Scenario};
@@ -38,6 +40,7 @@ struct Snapshot {
     plans: Vec<Vec<u32>>,
     equal: Vec<Vec<u32>>,
     capacity: Capacity,
+    availability: Vec<Availability>,
     #[serde(flatten)]
     operation: Operation,
 }
@@ -51,6 +54,9 @@ fn view(operation: Operation, token: Option<Uuid>) -> Json<Snapshot> {
             .map(|i| operation.plan(i, Policy::Equal))
             .collect(),
         capacity: operation.config.capacity(),
+        availability: (0..operation.resources.len())
+            .map(|i| operation.availability(i))
+            .collect(),
         operation,
         token,
     })
@@ -78,6 +84,7 @@ async fn templates() -> laravel::Result<Json<Vec<Scenario>>> {
     Ok(Json(
         (0..3)
             .map(Scenario::preset)
+            .chain(std::iter::once(Ok(Scenario::shelter())))
             .collect::<Result<Vec<_>, _>>()
             .map_err(laravel::abort)?,
     ))
@@ -85,7 +92,7 @@ async fn templates() -> laravel::Result<Json<Vec<Scenario>>> {
 
 fn read_scenario(request: &Request) -> laravel::Result<Operation> {
     let bytes = request.content().or_abort(400)?;
-    if bytes.len() > 16384 {
+    if bytes.len() > 32768 {
         return Err(laravel::abort(413));
     }
     let config: Scenario =
@@ -128,7 +135,9 @@ async fn load(key: &str) -> laravel::Result<Operation> {
     let data: String = row.try_get("snapshot")?;
     let mut op: Operation = serde_json::from_str(&data)?;
     if op.scenario < 3 {
+        let date = op.config.date;
         op.config = Scenario::preset(op.scenario).map_err(laravel::abort)?;
+        op.config.date = date;
     }
     Ok(op)
 }

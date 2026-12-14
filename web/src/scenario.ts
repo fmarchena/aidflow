@@ -7,7 +7,39 @@ export type Community = {
   wait_hours: number;
   accessible: boolean;
 };
+export type Role =
+  "logistics" | "shelter" | "tutoring" | "companionship" | "interpretation";
+export type Batch = { expires: string; amount: number };
+export type Availability = {
+  usable: number;
+  expired: number;
+  short_dated: number;
+  soon: number;
+  undated: number;
+  people: number;
+  hours: number;
+  picks: Batch[];
+};
+export const service = (x: { role?: Role }) =>
+  !!x.role && x.role !== "logistics";
+export const roles = (t: T) => ({
+  logistics: t("Logística", "Logistics"),
+  shelter: t("Refugio", "Shelter support"),
+  tutoring: t("Tutoría", "Tutoring"),
+  companionship: t("Acompañamiento", "Companionship"),
+  interpretation: t("Interpretación", "Interpreting"),
+});
+export const dayLabel = (day: string, t: T) =>
+  new Date(day + "T00:00:00Z").toLocaleDateString(t("es-PA", "en-US"), {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 export type Supply = {
+  batches?: Batch[];
+  role?: Role;
+  used_hours?: number;
   name: string;
   unit: string;
   grams: number;
@@ -18,12 +50,16 @@ export type Supply = {
 export type Hub = { name: string; kg: number; active: boolean };
 export type Vehicle = Hub & { trips: number };
 export type Team = {
+  role?: Role;
+  hours?: number;
   name: string;
   people: number;
   kg_per_person: number;
   active: boolean;
 };
 export type Config = {
+  date: string;
+  shelf_days: number;
   name: string;
   policy: Policy;
   reserve: number;
@@ -33,7 +69,10 @@ export type Config = {
   vehicles: Vehicle[];
   teams: Team[];
 };
-export type Catalog = Exclude<keyof Config, "name" | "policy" | "reserve">;
+export type Catalog = Exclude<
+  keyof Config,
+  "date" | "shelf_days" | "name" | "policy" | "reserve"
+>;
 export type T = (es: string, en: string) => string;
 export const policyNames = (t: T) => ({
   coverage: t("Menor cobertura", "Lowest coverage"),
@@ -65,6 +104,9 @@ export const display = (s: string, t: T) => {
     "Tormenta costera": t(s, "Coastal storm"),
     "Sequía regional": t(s, "Regional drought"),
     "Agua potable": t(s, "Drinking water"),
+    "Refugio comunitario": t(s, "Community shelter"),
+    Acompañamiento: t(s, "Companionship"),
+    "Red de apoyo": t(s, "Support network"),
     Alimentos: t(s, "Food parcels"),
     Higiene: t(s, "Hygiene kits"),
     cajas: t(s, "boxes"),
@@ -82,10 +124,14 @@ export function limits(s: Snapshot, i: number, t: T) {
   const c = s.config,
     r = s.resources[i],
     pack = c.supplies[i].grams;
-  const inventory = Math.floor((r.stock * (100 - c.reserve)) / 100);
+  const a = s.availability[i],
+    human = service(c.supplies[i]);
+  const inventory = human
+    ? a.usable
+    : Math.floor((a.usable * (100 - c.reserve)) / 100);
   const trips = sum(
     c.vehicles.map((v) =>
-      v.active ? Math.floor((v.kg * 1000) / pack) * v.trips : 0,
+      v.active && !human ? Math.floor((v.kg * 1000) / pack) * v.trips : 0,
     ),
   );
   const available = sum(
@@ -93,22 +139,27 @@ export function limits(s: Snapshot, i: number, t: T) {
       c.communities[j].accessible ? n - r.received[j] - r.transit[j] : 0,
     ),
   );
-  const caps = [
-    {
-      name: t("Existencias tras la reserva", "Stock after reserve"),
-      value: inventory,
-    },
-    { name: t("Transporte", "Vehicles"), value: trips },
-    {
-      name: t("Centros de acopio", "Relief hubs"),
-      value: Math.floor((s.capacity.hubs * 1000) / pack),
-    },
-    {
-      name: t("Voluntariado", "Volunteers"),
-      value: Math.floor((s.capacity.teams * 1000) / pack),
-    },
-    { name: t("Demanda accesible", "Reachable demand"), value: available },
-  ];
+  const caps = human
+    ? [
+        { name: t("Horas disponibles", "Available hours"), value: a.usable },
+        { name: t("Demanda accesible", "Reachable demand"), value: available },
+      ]
+    : [
+        {
+          name: t("Existencias tras la reserva", "Stock after reserve"),
+          value: inventory,
+        },
+        { name: t("Transporte", "Vehicles"), value: trips },
+        {
+          name: t("Centros de acopio", "Relief hubs"),
+          value: Math.floor((s.capacity.hubs * 1000) / pack),
+        },
+        {
+          name: t("Voluntariado", "Volunteers"),
+          value: Math.floor((s.capacity.teams * 1000) / pack),
+        },
+        { name: t("Demanda accesible", "Reachable demand"), value: available },
+      ];
   const min = Math.min(...caps.map((x) => x.value));
   return {
     caps,
@@ -117,14 +168,17 @@ export function limits(s: Snapshot, i: number, t: T) {
       .filter((x) => x.value === min)
       .map((x) => x.name)
       .join(" · "),
-    held: r.stock - inventory,
+    held: a.usable - inventory,
   };
 }
 export function fromCurrent(state: Snapshot): Config {
   const config = JSON.parse(JSON.stringify(state.config)) as Config;
+  config.date = state.day;
   for (const [i, s] of config.supplies.entries()) {
     const r = state.resources[i];
     s.stock = r.stock;
+    s.batches = r.batches.map((x) => ({ ...x }));
+    s.used_hours = r.used_hours;
     s.need = [...r.need];
     s.received = [...r.received];
   }

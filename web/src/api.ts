@@ -1,7 +1,10 @@
-import type { Config } from "./scenario";
+import type { Config, Availability, Batch } from "./scenario";
 const api =
   import.meta.env.VITE_API_URL || "https://k3s-demo.labsapp.space/api/aidflow";
 export type Action =
+  | { type: "advance" }
+  | { type: "discard_expired" }
+  | { type: "dated_donation"; amount: number; expires: string }
   | { type: "donate"; amount: number }
   | { type: "need"; site: number; amount: number }
   | { type: "dispatch" }
@@ -12,14 +15,24 @@ export type Change = {
   revision: number;
   resource: number;
 };
-export type Log = { event: Change; at: number; amounts: number[] };
+export type Log = {
+  day?: string;
+  picks?: Batch[];
+  event: Change;
+  at: number;
+  amounts: number[];
+};
 export type Resource = {
+  batches: Batch[];
+  used_hours: number;
   need: number[];
   received: number[];
   stock: number;
   transit: number[];
 };
 export type Snapshot = {
+  day: string;
+  availability: Availability[];
   scenario: number;
   config: Config;
   equal: number[][];

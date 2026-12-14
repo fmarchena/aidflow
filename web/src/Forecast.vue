@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ArrowRight, ChartNoAxesCombined, CircleAlert } from "lucide-vue-next";
-import { display, limits, sum, pct, type T } from "./scenario";
+import Availability from "./Availability.vue";
+import { display, service, limits, sum, pct, type T } from "./scenario";
 import type { Snapshot } from "./api";
 const props = defineProps<{ t: T; preview: Snapshot }>();
 const selected = ref(0);
@@ -21,6 +22,7 @@ const result = computed(() => {
     received = sum(r.received),
     need = sum(r.need);
   return {
+    human: service(s.config.supplies[i]),
     sent,
     unit,
     need,
@@ -40,7 +42,13 @@ const num = (n: number) => n.toLocaleString(props.t("es-PA", "en-US"));
 </script>
 <template>
   <div class="forecast">
-    <h2><ChartNoAxesCombined />{{ t("Primer envío", "First dispatch") }}</h2>
+    <h2>
+      <ChartNoAxesCombined />{{
+        result.human
+          ? t("Apoyo de hoy", "Today’s support")
+          : t("Primer envío", "First dispatch")
+      }}
+    </h2>
     <select
       v-model="selected"
       :aria-label="t('Recurso para simular', 'Preview resource')"
@@ -49,14 +57,17 @@ const num = (n: number) => n.toLocaleString(props.t("es-PA", "en-US"));
         {{ display(s.name, t) }}
       </option>
     </select>
+    <Availability :state="preview" :t="t" :index="selected" />
     <div class="outcome">
       <div>
-        <small>{{ t("A enviar", "To send") }}</small
-        ><strong>{{ num(result.sent) }} {{ result.unit }}</strong>
+        <small>{{
+          result.human ? t("A asignar", "To assign") : t("A enviar", "To send")
+        }}</small><strong>{{ num(result.sent) }} {{ result.unit }}</strong>
       </div>
       <div>
-        <small>{{ t("Cobertura prevista", "Projected coverage") }}</small
-        ><strong
+        <small>{{
+          t("Cobertura prevista", "Projected coverage")
+        }}</small><strong
           >{{ pct(result.received, result.need) }}% <ArrowRight />
           {{ pct(result.received + result.sent, result.need) }}%</strong
         >
@@ -64,8 +75,7 @@ const num = (n: number) => n.toLocaleString(props.t("es-PA", "en-US"));
     </div>
     <div v-for="row in result.rows" :key="row.name" class="share">
       <div class="line">
-        <b>{{ row.name }}</b
-        ><span>{{
+        <b>{{ row.name }}</b><span>{{
           row.closed
             ? t("Sin acceso", "Blocked")
             : row.demand
@@ -81,8 +91,11 @@ const num = (n: number) => n.toLocaleString(props.t("es-PA", "en-US"));
     </div>
     <div class="limits">
       <div class="line">
-        <b>{{ t("Límites por envío", "Dispatch limits") }}</b
-        ><b>{{ result.unit }}</b>
+        <b>{{
+          result.human
+            ? t("Límites de atención", "Support limits")
+            : t("Límites por envío", "Dispatch limits")
+        }}</b><b>{{ result.unit }}</b>
       </div>
       <div
         v-for="c in result.bound.caps"
@@ -90,8 +103,7 @@ const num = (n: number) => n.toLocaleString(props.t("es-PA", "en-US"));
         class="line"
         :class="{ binding: c.value === result.bound.min }"
       >
-        <span>{{ c.name }}</span
-        ><b>{{ num(c.value) }}</b>
+        <span>{{ c.name }}</span><b>{{ num(c.value) }}</b>
       </div>
     </div>
     <p v-if="result.bound.held">
@@ -101,10 +113,15 @@ const num = (n: number) => n.toLocaleString(props.t("es-PA", "en-US"));
     <p v-if="!result.sent && result.received < result.need" class="blocked">
       <CircleAlert />
       {{
-        t(
-          "Revisa los límites en cero para habilitar el envío.",
-          "Check the zero limits to enable dispatch.",
-        )
+        result.human
+          ? t(
+              "Revisa que haya horas, brigadas de esta especialidad y comunidades accesibles.",
+              "Check available hours, matching teams and accessible communities.",
+            )
+          : t(
+              "Revisa los límites en cero para habilitar el envío.",
+              "Check the zero limits to enable dispatch.",
+            )
       }}
     </p>
   </div>

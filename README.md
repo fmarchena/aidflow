@@ -18,10 +18,18 @@ These are illustrative quantities. The map, locations and events are fictional. 
 Open **Catalogs** and choose a template, copy the current operation or import [Operación Montaña](docs/montana.json). The example has four communities, one closed route and four resources. Start with drinking water. Of 400 L in stock, 80 L are held in reserve. One active vehicle can move 100 kg on each of two trips. With a weight of 1 kg/L the first shipment is 200 L. Turn the other truck on and the limit shifts to 320 L. Deactivate the hub and allocation falls to zero.
 
 - Edit needs and previous receipts from either the community or the resource. Deleting a row removes its corresponding quantities from the draft. A blocked route retains its demand in the regional total.
-- Preview one resource at a time. Each preview assumes the full fleet is available. Starting a simulation creates an independent session with a fixed configuration. The scenario selector can resume up to ten recent sessions in this browser until each expires. To carry current inventory and receipts into another scenario, finish deliveries and use **Load scenario → With current progress**.
+- Preview one resource at a time. Each preview assumes the full fleet is available. Starting a simulation creates an independent session with a fixed configuration. The scenario selector can resume up to ten recent sessions in this browser until each expires. To carry current inventory and receipts into another scenario, finish deliveries and assigned shifts and use **Load scenario → With current progress**.
 - The latest validated draft stays in this browser. Export JSON to keep multiple configurations or reuse them on another device. Only the configuration travels in the file. Session keys and activity stay out of the export. Use fictional data only. The API receives the draft for each calculation.
 
 See the [simulation guide in Spanish](docs/simulacion.md) for catalog limits, policies and examples.
+
+## Try a shelter shift
+
+Open **Catalogs → Try shelter** or import [the sample scenario](docs/refugio.json). The built-in example starts on the current calendar day in Panama. The file has fixed dates for repeatable exercises. The simulated clock advances manually. Session expiry still follows real time.
+
+- **Food** starts with 90 boxes. Ten have expired and fifteen fall short of the two-day margin. Expand the batch summary to inspect the 65 eligible boxes. Allocation consumes the earliest eligible dates first and then quantities marked as having no expiry. Remove expired quantities explicitly to record a write-off. Stock reserve applies only to eligible physical supplies.
+- **Companionship** has four volunteers for three hours each. Allocate twelve hours while food is in transit. Confirming the work raises coverage from 12% to 50%. Hours are debited at assignment and renew on the next simulated day. The model tracks team capacity by specialty, with a single demand resource per specialty.
+- **Advance one day** after confirming all pending shipments and assignments. The application rechecks expiry, retains confirmed receipts and makes a new shift available. The exercise models whole days and aggregate hours. It does not schedule individual volunteers or verify product safety.
 
 ## Run locally
 
@@ -60,12 +68,12 @@ cd ../web
 npm run build
 ```
 
-The Node test runs against the local server. Set API to the full API prefix to test a deployed instance. The test creates temporary sessions. It checks missing and invalid tokens, simultaneous dispatches, retries, input validation, completed receipts, session isolation, previews, custom catalogs and shared fleet constraints.
+The Node test runs against the local server. Set API to the full API prefix to test a deployed instance. The test creates temporary sessions. It checks missing and invalid tokens, simultaneous dispatches, retries, input validation, completed receipts, session isolation, previews, custom catalogs, shared fleet constraints, expiry, write-offs, service assignments and shift renewal.
 
 ## Architecture and limits
 
 - Vue, TypeScript and Vite build a static site. The original SVG terrain is schematic. Font and icon notices are included in web/public.
-- Laravel Rust 0.3.0 serves JSON and computes the allocations. The default policy assigns each whole unit to the eligible community with the lowest fraction of demand covered. Urgency, per-capita and equal-turn policies are also available. The server compares ratios by integer cross multiplication. Ties follow catalog order. Each dispatch carries a single resource. Confirm all receipts before the next dispatch.
+- Laravel Rust 0.3.0 serves JSON and computes the allocations. The default policy assigns each whole unit to the eligible community with the lowest fraction of demand covered. Urgency, per-capita and equal-turn policies are also available. The server compares ratios by integer cross multiplication. Ties follow catalog order. Each physical dispatch carries one resource and occupies the fleet until receipt. Human support can run independently of freight and other specialties.
 - PostgreSQL holds one bounded snapshot plus event history per operation. A conditional update on the revision prevents double commitment. An identical event UUID and payload may be replayed. Conflicting requests return HTTP 409.
 - Each browser gets a temporary bearer capability. Only a hash is stored in PostgreSQL. No accounts or personal data are needed. Access expires after 24 hours and expired rows are pruned on creation of the next simulation. The limit is 150 changes per session and 10,000 units per resource in stock or per site in demand. Browser tabs use BroadcastChannel plus a 15-second foreground refresh. Anyone with access to that browser profile shares its simulation.
 - Two API pods share a single PostgreSQL instance on a local persistent volume. A single physical host failure can take the demo offline. An etcd snapshot does not back up the database volume. Real humanitarian use would need verified organizations, independent backups, access controls, audit retention, privacy review and field validation.

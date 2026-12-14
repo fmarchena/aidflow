@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { reactive, computed, ref, onMounted } from "vue";
-import { X, Check } from "lucide-vue-next";
-import { display, type Config, type Catalog, type T } from "./scenario";
+import { X, Check, Plus, Trash2 } from "lucide-vue-next";
+import {
+  display,
+  roles,
+  service,
+  sum,
+  type Role,
+  type Batch,
+  type Config,
+  type Catalog,
+  type T,
+} from "./scenario";
 const props = defineProps<{
   t: T;
   draft: Config;
@@ -18,6 +28,8 @@ const communities = kind === "communities";
 const matrix = communities ? draft.supplies : draft.communities;
 const item = reactive({
   name: "",
+  role: "logistics" as Role,
+  hours: 4,
   population: 100,
   priority: 2,
   wait_hours: 0,
@@ -31,6 +43,10 @@ const item = reactive({
   kg_per_person: 100,
   active: true,
   ...(index >= 0 ? draft[kind][index] : {}),
+  batches: (kind === "supplies"
+    ? (draft.supplies[pos]?.batches ?? [])
+    : []
+  ).map((x) => ({ ...x })) as Batch[],
   need: matrix.map((_, i) =>
     communities
       ? (draft.supplies[i].need[pos] ?? 0)
@@ -42,6 +58,16 @@ const item = reactive({
       : (draft.supplies[pos]?.received[i] ?? 0),
   ),
 });
+const personal = computed(() => service(item));
+const dated = computed(() => sum(item.batches.map((b) => Number(b.amount))));
+const availableRoles = computed(() =>
+  Object.entries(roles(t)).filter(
+    ([role]) =>
+      kind !== "supplies" ||
+      role === "logistics" ||
+      !draft.supplies.some((x, i) => i !== pos && x.role === role),
+  ),
+);
 const fields = {
   communities: [
     ["population", t("Habitantes", "Population"), 1, 100000],
@@ -50,7 +76,7 @@ const fields = {
   ],
   supplies: [
     ["grams", t("Peso unitario (g)", "Unit weight (g)"), 1, 100000],
-    ["stock", t("En almacén", "Stock"), 0, 10000],
+    ["stock", t("Total en almacén", "Total stock"), 0, 10000],
   ],
   hubs: [
     [
@@ -74,8 +100,28 @@ const fields = {
     ],
   ],
 } as const;
+const visible = computed(() =>
+  fields[kind].filter(
+    ([key]) =>
+      !personal.value || !["stock", "grams", "kg_per_person"].includes(key),
+  ),
+);
 const err = computed(() => {
   if (props.remove) return "";
+  if (kind === "supplies" && !personal.value) {
+    if (dated.value > item.stock)
+      return t(
+        "Los lotes superan el total en almacén.",
+        "Batch quantities exceed total stock.",
+      );
+    if (
+      new Set(item.batches.map((x) => x.expires)).size !== item.batches.length
+    )
+      return t(
+        "Agrupa las cantidades que vencen en la misma fecha.",
+        "Combine quantities with the same expiry date.",
+      );
+  }
   if (
     draft[kind].some(
       (v, i) =>
@@ -138,9 +184,15 @@ function apply() {
       case "supplies":
         c.supplies[pos] = {
           name,
-          unit: item.unit.trim(),
-          grams,
-          stock,
+          unit: personal.value ? "h" : item.unit.trim(),
+          role: item.role,
+          grams: personal.value ? 0 : grams,
+          stock: personal.value ? 0 : stock,
+          batches: personal.value ? [] : item.batches.map((x) => ({ ...x })),
+          used_hours:
+            personal.value && item.role === draft.supplies[pos]?.role
+              ? (draft.supplies[pos].used_hours ?? 0)
+              : 0,
           need,
           received,
         };
@@ -152,7 +204,14 @@ function apply() {
         c.vehicles[pos] = { name, kg, trips, active };
         break;
       case "teams":
-        c.teams[pos] = { name, people, kg_per_person, active };
+        c.teams[pos] = {
+          name,
+          people,
+          kg_per_person: personal.value ? 0 : kg_per_person,
+          active,
+          role: item.role,
+          hours: personal.value ? item.hours : 0,
+        };
         break;
     }
   emit("save", c);
@@ -218,8 +277,46 @@ onMounted(() => dialog.value!.showModal());
             "
             autofocus
         /></label>
+        <label v-if="kind === 'supplies' || kind === 'teams'"
+          >{{
+            kind === "teams"
+              ? t("Especialidad", "Specialty")
+              : t("Tipo de recurso", "Resource type")
+          }}
+          <select name="role" v-model="item.role">
+            <option
+              v-for="[role, title] in availableRoles"
+              :key="role"
+              :value="role"
+            >
+              {{
+                role === "logistics" && kind === "supplies"
+                  ? t("Producto físico", "Physical supplies")
+                  : role === "logistics"
+                    ? title
+                    : t("Apoyo humano · ", "Human support · ") + title
+              }}
+            </option>
+          </select></label
+        >
+        <p v-if="kind === 'supplies' && personal">
+          {{
+            t(
+              "Registra la demanda en horas por comunidad. La disponibilidad proviene de las brigadas activas de esta especialidad.",
+              "Enter hours needed by community. Active teams with this skill provide the hours.",
+            )
+          }}
+        </p>
+        <p v-if="kind === 'teams' && personal">
+          {{
+            t(
+              "Para asignar las horas, agrega un recurso de apoyo con esta misma especialidad.",
+              "To assign hours, add a support resource with this same skill.",
+            )
+          }}
+        </p>
         <div class="edit-grid">
-          <label v-if="kind === 'supplies'"
+          <label v-if="kind === 'supplies' && !personal"
             >{{ t("Unidad", "Unit")
             }}<input
               name="unit"
@@ -229,7 +326,7 @@ onMounted(() => dialog.value!.showModal());
               :pattern="pattern"
               :placeholder="t('Ej. kits', 'e.g. kits')"
           /></label>
-          <label v-for="[key, label, min, max] in fields[kind]" :key="key"
+          <label v-for="[key, label, min, max] in visible" :key="key"
             >{{ label
             }}<input
               type="number"
@@ -240,6 +337,76 @@ onMounted(() => dialog.value!.showModal());
               :max="max"
               v-model.number="item[key]"
           /></label>
+          <label v-if="kind === 'teams' && personal"
+            >{{ t("Horas por persona al día", "Daily hours per person")
+            }}<input
+              type="number"
+              min="1"
+              max="12"
+              required
+              v-model.number="item.hours"
+              name="hours"
+          /></label>
+        </div>
+        <div class="lots" v-if="kind === 'supplies' && !personal">
+          <div class="line">
+            <b>{{ t("Lotes con caducidad", "Dated batches") }}</b
+            ><button
+              type="button"
+              class="text add-batch"
+              :disabled="item.batches.length >= 12"
+              @click="
+                item.batches.push({
+                  amount: Math.max(1, item.stock - dated),
+                  expires: '',
+                })
+              "
+            >
+              <Plus />{{ t("Lote", "Batch") }}
+            </button>
+          </div>
+          <p>
+            {{
+              t(
+                "El total incluye todos los lotes. El resto se considera sin caducidad.",
+                "Total stock includes all batches. The balance has no expiry date.",
+              )
+            }}
+          </p>
+          <div class="lot-edit" v-for="(b, i) in item.batches" :key="i">
+            <label
+              >{{ t("Vence", "Expires")
+              }}<input
+                type="date"
+                :name="'expires' + i"
+                v-model="b.expires"
+                required
+                min="1900-01-01"
+                max="9999-12-31"
+            /></label>
+            <label
+              >{{ t("Cantidad", "Amount")
+              }}<input
+                type="number"
+                :name="'batch' + i"
+                v-model.number="b.amount"
+                required
+                min="1"
+                max="10000"
+            /></label>
+            <button
+              class="icon"
+              type="button"
+              :aria-label="t('Eliminar lote ', 'Remove batch ') + (i + 1)"
+              @click="item.batches.splice(i, 1)"
+            >
+              <Trash2 />
+            </button>
+          </div>
+          <b v-if="dated <= item.stock"
+            >{{ t("Sin caducidad", "No expiry") }} · {{ item.stock - dated }}
+            {{ item.unit }}</b
+          >
         </div>
         <label v-if="communities" class="toggle"
           ><input type="checkbox" v-model="item.accessible" />{{
@@ -265,8 +432,7 @@ onMounted(() => dialog.value!.showModal());
               communities
                 ? t("Recurso", "Resource")
                 : t("Comunidad", "Community")
-            }}</span
-            ><span>{{ t("Demanda", "Demand") }}</span
+            }}</span><span>{{ t("Demanda", "Demand") }}</span
             ><span>{{ t("Recibido", "Received") }}</span>
           </div>
           <div v-for="(x, i) in matrix" :key="i" class="matrix">
@@ -312,6 +478,47 @@ onMounted(() => dialog.value!.showModal());
   </dialog>
 </template>
 <style scoped>
+.lots {
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+.lots p {
+  margin: 8px 0 10px;
+  font-size: 12px;
+}
+.lots b {
+  color: var(--dark);
+}
+.lot-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 30px;
+  gap: 8px;
+  align-items: center;
+}
+.lot-edit input {
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px;
+  font-size: 14px;
+}
+.lot-edit button {
+  margin-top: 7px;
+}
+.lot-edit button:hover {
+  color: #ab3f2e;
+}
+@media (max-width: 380px) {
+  .lot-edit {
+    grid-template-columns: 1fr 32px;
+  }
+  .lot-edit label:first-child {
+    grid-column: 1/-1;
+  }
+}
+
 .editor {
   width: min(550px, 95vw);
   overflow-wrap: anywhere;
