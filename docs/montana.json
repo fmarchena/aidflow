@@ -1,0 +1,104 @@
+{
+  "name": "Operación Montaña",
+  "policy": "priority",
+  "reserve": 20,
+  "communities": [
+    {
+      "name": "El Valle",
+      "population": 125,
+      "priority": 2,
+      "wait_hours": 12,
+      "accessible": true
+    },
+    {
+      "name": "Santa Rosa",
+      "population": 75,
+      "priority": 1,
+      "wait_hours": 4,
+      "accessible": false
+    },
+    {
+      "name": "Río Claro",
+      "population": 50,
+      "priority": 3,
+      "wait_hours": 24,
+      "accessible": true
+    },
+    {
+      "name": "Los Altos",
+      "population": 100,
+      "priority": 5,
+      "wait_hours": 72,
+      "accessible": true
+    }
+  ],
+  "supplies": [
+    {
+      "name": "Agua potable",
+      "unit": "L",
+      "grams": 1000,
+      "stock": 400,
+      "need": [500, 300, 200, 300],
+      "received": [100, 200, 0, 45]
+    },
+    {
+      "name": "Alimentos",
+      "unit": "cajas",
+      "grams": 5000,
+      "stock": 90,
+      "need": [90, 140, 70, 0],
+      "received": [30, 55, 20, 0]
+    },
+    {
+      "name": "Higiene",
+      "unit": "kits",
+      "grams": 1500,
+      "stock": 75,
+      "need": [75, 45, 80, 0],
+      "received": [40, 10, 5, 0]
+    },
+    {
+      "name": "Mantas",
+      "unit": "piezas",
+      "grams": 1800,
+      "stock": 130,
+      "need": [0, 0, 0, 55],
+      "received": [0, 0, 0, 5]
+    }
+  ],
+  "hubs": [
+    {
+      "name": "Central",
+      "kg": 1500,
+      "active": true
+    }
+  ],
+  "vehicles": [
+    {
+      "name": "Camión 01",
+      "kg": 900,
+      "trips": 1,
+      "active": false
+    },
+    {
+      "name": "Camioneta 02",
+      "kg": 100,
+      "trips": 2,
+      "active": true
+    }
+  ],
+  "teams": [
+    {
+      "name": "Brigada Norte",
+      "people": 8,
+      "kg_per_person": 125,
+      "active": true
+    },
+    {
+      "name": "Brigada Sur",
+      "people": 4,
+      "kg_per_person": 125,
+      "active": true
+    }
+  ]
+}

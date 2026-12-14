@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { Community } from "./scenario";
+defineProps<{ points: number[][]; sites: Community[] }>();
 // Hand-drawn fictional catchment. The seed keeps features in the same place between renders.
 let seed = 304;
 function random() {
@@ -115,9 +117,20 @@ const towns = [
     <use href="#water" fill="#acdbe6" stroke="#87c9cf" stroke-width="3" />
     <use href="#water" fill="url(#waves)" opacity=".35" />
     <path
-      d="M183 146Q238 230 353 259Q471 186 566 101M353 259Q441 277 488 369"
+      v-for="([x, y], i) in points"
+      :key="'route' + i"
+      :d="
+        'M353 259Q' +
+        (176 + x * 4) +
+        ' ' +
+        (144 + y * 2.5) +
+        ' ' +
+        x * 8 +
+        ' ' +
+        y * 5
+      "
       fill="none"
-      stroke="#0c745f"
+      :stroke="sites[i].accessible ? '#0c745f' : '#aa382b'"
       stroke-width="3"
       stroke-dasharray="6 6"
     />

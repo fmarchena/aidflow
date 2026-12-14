@@ -1,6 +1,6 @@
 # AidFlow
 
-A bilingual training simulator for community relief coordinators. Three communities share one supply hub. See how changing the allocation rule changes the lowest coverage even when the overall total stays the same.
+A bilingual training simulator for community relief coordinators. Build a fictional response, allocate limited supplies and compare coverage across communities. Test how a route closure, a smaller fleet or a different priority rule affects the first delivery.
 
 [Amplify Your Ideas](https://builder.aws.com/build/hackathons/f6996585-e410-3e91-911c-cffaf779e7ae/amplify-your-ideas) · **#social-good** · [MIT](LICENSE)
 
@@ -11,7 +11,17 @@ A bilingual training simulator for community relief coordinators. Three communit
 3. Review and dispatch. Actual coverage stays at 30% until the deliveries are confirmed. Confirm each receipt and watch the map update.
 4. Add a donation, increase a request or change the resource. Inspect the activity log and export the CSV. Choosing another scenario creates a new session.
 
-These are illustrative quantities. The map, locations and events are fictional. This application does not collect money, schedule real shipments or make emergency decisions. It ignores road conditions, risk and differences in urgency. Use it for discussion and training only.
+These are illustrative quantities. The map, locations and events are fictional. This application does not collect money, schedule real shipments or make emergency decisions. Use it for discussion and training only.
+
+## Design a simulation
+
+Open **Catalogs** and choose a template, copy the current operation or import [Operación Montaña](docs/montana.json). The example has four communities, one closed route and four resources. Start with drinking water. Of 400 L in stock, 80 L are held in reserve. One active vehicle can move 100 kg on each of two trips. With a weight of 1 kg/L the first shipment is 200 L. Turn the other truck on and the limit shifts to 320 L. Deactivate the hub and allocation falls to zero.
+
+- Edit needs and previous receipts from either the community or the resource. Deleting a row removes its corresponding quantities from the draft. A blocked route retains its demand in the regional total.
+- Preview one resource at a time. Each preview assumes the full fleet is available. Starting a simulation creates an independent session with a fixed configuration. The scenario selector can resume up to ten recent sessions in this browser until each expires. To carry current inventory and receipts into another scenario, finish deliveries and use **Load scenario → With current progress**.
+- The latest validated draft stays in this browser. Export JSON to keep multiple configurations or reuse them on another device. Only the configuration travels in the file. Session keys and activity stay out of the export. Use fictional data only. The API receives the draft for each calculation.
+
+See the [simulation guide in Spanish](docs/simulacion.md) for catalog limits, policies and examples.
 
 ## Run locally
 
@@ -50,12 +60,12 @@ cd ../web
 npm run build
 ```
 
-The Node test runs against the local server. Set API to the full API prefix to test a deployed instance. The test creates two temporary simulations. It checks missing and invalid tokens, simultaneous dispatches, retries, invalid input, completed receipts and session isolation.
+The Node test runs against the local server. Set API to the full API prefix to test a deployed instance. The test creates temporary sessions. It checks missing and invalid tokens, simultaneous dispatches, retries, input validation, completed receipts, session isolation, previews, custom catalogs and shared fleet constraints.
 
 ## Architecture and limits
 
 - Vue, TypeScript and Vite build a static site. The original SVG terrain is schematic. Font and icon notices are included in web/public.
-- Laravel Rust 0.3.0 serves JSON and computes the allocations. Each step assigns one whole unit to the lowest covered eligible community, using integer cross multiplication. Ties follow the displayed order. An active shipment must finish before a second one for the same resource.
+- Laravel Rust 0.3.0 serves JSON and computes the allocations. The default policy assigns each whole unit to the eligible community with the lowest fraction of demand covered. Urgency, per-capita and equal-turn policies are also available. The server compares ratios by integer cross multiplication. Ties follow catalog order. Each dispatch carries a single resource. Confirm all receipts before the next dispatch.
 - PostgreSQL holds one bounded snapshot plus event history per operation. A conditional update on the revision prevents double commitment. An identical event UUID and payload may be replayed. Conflicting requests return HTTP 409.
 - Each browser gets a temporary bearer capability. Only a hash is stored in PostgreSQL. No accounts or personal data are needed. Access expires after 24 hours and expired rows are pruned on creation of the next simulation. The limit is 150 changes per session and 10,000 units per resource in stock or per site in demand. Browser tabs use BroadcastChannel plus a 15-second foreground refresh. Anyone with access to that browser profile shares its simulation.
 - Two API pods share a single PostgreSQL instance on a local persistent volume. A single physical host failure can take the demo offline. An etcd snapshot does not back up the database volume. Real humanitarian use would need verified organizations, independent backups, access controls, audit retention, privacy review and field validation.

@@ -1,8 +1,10 @@
 mod operation;
+mod scenario;
+use scenario::{Capacity, Policy, Scenario};
 
 use laravel::prelude::*;
 use laravel::{Application, db};
-use operation::{Event, Operation, Resource};
+use operation::{Event, Operation};
 use serde::Serialize;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,20 +26,31 @@ fn routes_api(route: &mut Router) {
     route.post("/aidflow/operations", create);
     route.get("/aidflow/operation", show);
     route.post("/aidflow/events", store);
+    route.get("/aidflow/templates", templates);
+    route.post("/aidflow/preview", preview);
+    route.post("/aidflow/simulations", simulate);
 }
 
 #[derive(Serialize)]
 struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     token: Option<Uuid>,
-    plans: [[u32; 3]; 3],
+    plans: Vec<Vec<u32>>,
+    equal: Vec<Vec<u32>>,
+    capacity: Capacity,
     #[serde(flatten)]
     operation: Operation,
 }
 
 fn view(operation: Operation, token: Option<Uuid>) -> Json<Snapshot> {
     Json(Snapshot {
-        plans: operation.resources.each_ref().map(Resource::plan),
+        plans: (0..operation.resources.len())
+            .map(|i| operation.plan(i, operation.config.policy))
+            .collect(),
+        equal: (0..operation.resources.len())
+            .map(|i| operation.plan(i, Policy::Equal))
+            .collect(),
+        capacity: operation.config.capacity(),
         operation,
         token,
     })
@@ -58,6 +71,34 @@ struct Start {
 
 async fn create(Valid(input): Valid<Start>) -> laravel::Result<Json<Snapshot>> {
     let op = Operation::start(input.scenario).map_err(laravel::abort)?;
+    save(op).await
+}
+
+async fn templates() -> laravel::Result<Json<Vec<Scenario>>> {
+    Ok(Json(
+        (0..3)
+            .map(Scenario::preset)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(laravel::abort)?,
+    ))
+}
+
+fn read_scenario(request: &Request) -> laravel::Result<Operation> {
+    let bytes = request.content().or_abort(400)?;
+    if bytes.len() > 16384 {
+        return Err(laravel::abort(413));
+    }
+    let config: Scenario =
+        serde_json::from_slice(bytes.as_ref()).map_err(|_| laravel::abort(422))?;
+    Operation::configured(3, config).map_err(laravel::abort)
+}
+async fn preview(request: Request) -> laravel::Result<Json<Snapshot>> {
+    Ok(view(read_scenario(&request)?, None))
+}
+async fn simulate(request: Request) -> laravel::Result<Json<Snapshot>> {
+    save(read_scenario(&request)?).await
+}
+async fn save(op: Operation) -> laravel::Result<Json<Snapshot>> {
     let token = Uuid::new_v4();
     let key = token.to_string();
     let data = serde_json::to_string(&op)?;
@@ -85,7 +126,11 @@ async fn load(key: &str) -> laravel::Result<Operation> {
     let row=db::query!("SELECT snapshot FROM operations WHERE token_hash=sha256(convert_to({key},'UTF8')) AND expires_at>now()")
         .select_one().await?.or_abort(401)?;
     let data: String = row.try_get("snapshot")?;
-    Ok(serde_json::from_str(&data)?)
+    let mut op: Operation = serde_json::from_str(&data)?;
+    if op.scenario < 3 {
+        op.config = Scenario::preset(op.scenario).map_err(laravel::abort)?;
+    }
+    Ok(op)
 }
 
 async fn show(request: Request) -> laravel::Result<Json<Snapshot>> {

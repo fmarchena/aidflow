@@ -1,3 +1,4 @@
+import type { Config } from "./scenario";
 const api =
   import.meta.env.VITE_API_URL || "https://k3s-demo.labsapp.space/api/aidflow";
 export type Action =
@@ -20,6 +21,9 @@ export type Resource = {
 };
 export type Snapshot = {
   scenario: number;
+  config: Config;
+  equal: number[][];
+  capacity: { hubs: number; vehicles: number; teams: number; limit: number };
   resources: Resource[];
   plans: number[][];
   history: Log[];
@@ -30,14 +34,25 @@ export class ApiError extends Error {
   }
 }
 export const storageKey = "aidflow.session.v1";
+export async function templates(): Promise<Config[]> {
+  const res = await fetch(api + "/templates", {
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json();
+}
 export async function request(
-  path: "operations" | "operation" | "events",
-  data?: Change | { scenario: number },
+  path: "operations" | "operation" | "events" | "preview" | "simulations",
+  data?: Change | { scenario: number } | Config,
+  override?: string,
 ) {
-  const key = localStorage.getItem(storageKey);
+  const key = override || localStorage.getItem(storageKey);
   const headers: Record<string, string> = { Accept: "application/json" };
   if (data) headers["Content-Type"] = "application/json";
-  if (key && path !== "operations") headers.Authorization = "Bearer " + key;
+  if (key && (path === "operation" || path === "events"))
+    headers.Authorization = "Bearer " + key;
   const result = await fetch(api + "/" + path, {
     method: data ? "POST" : "GET",
     cache: "no-store",

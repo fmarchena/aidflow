@@ -1,3 +1,4 @@
+import type { Config } from "./scenario";
 import { ref, onMounted, onUnmounted } from "vue";
 import {
   ApiError,
@@ -8,6 +9,37 @@ import {
   type Snapshot,
 } from "./api";
 export function useOperation() {
+  type Previous = { key: string; name: string; at: number };
+  const archive = "aidflow.previous.v1";
+  function recent(): Previous[] {
+    try {
+      const entries = JSON.parse(localStorage.getItem(archive) || "[]");
+      return entries
+        .filter(
+          (x: Previous) =>
+            x &&
+            typeof x.name === "string" &&
+            typeof x.key === "string" &&
+            Date.now() - x.at < 86400000,
+        )
+        .slice(0, 10);
+    } catch {
+      return [];
+    }
+  }
+  const previous = ref<Previous[]>(recent());
+  function remember(entry?: Previous, except?: string) {
+    const list = previous.value.filter(
+      (x) => x.key !== except && x.key !== entry?.key,
+    );
+    if (entry) list.unshift(entry);
+    previous.value = list.slice(0, 10);
+    try {
+      localStorage.setItem(archive, JSON.stringify(previous.value));
+    } catch {
+      /* The current session still works when recent history cannot be stored. */
+    }
+  }
   const state = ref<Snapshot>();
   const busy = ref(false);
   const error = ref(0);
@@ -19,28 +51,43 @@ export function useOperation() {
   function failure(e: unknown) {
     return e instanceof ApiError ? e.status : 503;
   }
-  async function init(scenario?: number) {
+  async function init(scenario?: number | Config, restore?: string) {
     if (busy.value) return;
     busy.value = true;
     error.value = 0;
     version++;
     try {
-      if (scenario === undefined && localStorage.getItem(storageKey)) {
+      const key = localStorage.getItem(storageKey);
+      let prior =
+        key && state.value
+          ? { key, name: state.value.config.name, at: Date.now() }
+          : undefined;
+      if (!restore && scenario === undefined && key) {
         try {
           state.value = await request("operation");
           offline.value = false;
           return;
         } catch (e) {
           if (failure(e) !== 401) throw e;
+          prior = undefined;
         }
       }
-      state.value = await request("operations", { scenario: scenario ?? 0 });
+      if (restore) {
+        state.value = await request("operation", undefined, restore);
+        localStorage.setItem(storageKey, restore);
+      } else
+        state.value =
+          typeof scenario === "object"
+            ? await request("simulations", scenario)
+            : await request("operations", { scenario: scenario ?? 0 });
+      remember(prior, restore);
       retry = undefined;
       offline.value = false;
       channel.postMessage("reset");
     } catch (e) {
       error.value = failure(e);
-      offline.value = true;
+      if (restore && error.value === 401) remember(undefined, restore);
+      offline.value = error.value === 503;
     } finally {
       busy.value = false;
     }
@@ -106,5 +153,5 @@ export function useOperation() {
     channel.close();
     document.removeEventListener("visibilitychange", refresh);
   });
-  return { state, busy, error, offline, init, change, refresh };
+  return { state, busy, error, offline, init, change, refresh, previous };
 }

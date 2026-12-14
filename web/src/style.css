@@ -1094,3 +1094,162 @@ input {
     padding: 10px 0;
   }
 }
+
+.legend {
+  flex-wrap: wrap;
+  row-gap: 5px;
+  height: auto;
+  min-height: 48px;
+  padding-block: 10px;
+}
+.resources,
+.constraint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.resources {
+  border-bottom: 1px solid #e6ecec;
+}
+.resources .switcher {
+  border-bottom: none;
+  flex-wrap: wrap;
+}
+.settings {
+  margin-right: 23px;
+  min-height: 38px;
+}
+.constraint {
+  font-size: 12px;
+  gap: 12px;
+  line-height: 1.4;
+  color: #425b61;
+  background: #f1f6f5;
+  border-radius: 8px;
+  padding: 9px 10px;
+  margin-bottom: 12px;
+}
+.constraint b {
+  color: var(--ink);
+  text-align: right;
+  flex-shrink: 0;
+}
+.point.closed .pin {
+  background: #5c6670;
+  border-style: dashed;
+}
+.numbered .pin {
+  width: 33px;
+  height: 33px;
+  background: var(--tone);
+}
+.numbered.closed .pin {
+  background: #5c6670;
+}
+.added.blocked {
+  color: #854120;
+  background: #fff1e2;
+}
+.mini,
+.added,
+.line .site,
+.buttons button,
+.full,
+.switcher button,
+.metric strong,
+.entry,
+.detail,
+.comparison,
+form h2 {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.switcher button {
+  max-width: 100%;
+}
+.buttons .secondary {
+  max-width: min(350px, 100%);
+}
+.line .site {
+  text-align: left;
+}
+.line .site i {
+  flex-shrink: 0;
+}
+.allocation .line,
+.figures {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.metric > div,
+.board > section,
+.detail b {
+  min-width: 0;
+}
+.metric strong {
+  line-height: 1.16;
+}
+@media (min-width: 821px) {
+  .buttons .secondary {
+    max-width: 28vw;
+  }
+}
+@media (max-width: 700px) {
+  .top {
+    gap: 10px;
+  }
+  nav {
+    gap: 13px;
+  }
+  nav button {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .tools {
+    gap: 6px;
+  }
+}
+@media (max-width: 620px) {
+  nav button svg {
+    display: none;
+  }
+  .resources {
+    flex-wrap: wrap;
+  }
+  .settings {
+    width: 100%;
+    margin: 0;
+    border-top: 1px solid var(--line);
+  }
+  .resources .switcher {
+    width: 100%;
+  }
+  .switcher button {
+    min-height: 36px;
+  }
+}
+@media (max-width: 580px) {
+  nav {
+    justify-content: space-around;
+    gap: 4px;
+  }
+  .top {
+    gap: 0;
+  }
+  .buttons {
+    flex-wrap: wrap;
+  }
+  .buttons button {
+    max-width: 100%;
+  }
+  .metric strong {
+    white-space: normal;
+  }
+  .line .site {
+    max-width: 100%;
+  }
+  .mini,
+  .added {
+    margin-left: auto;
+  }
+}
