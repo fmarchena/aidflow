@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   Ambulance,
+  Navigation,
+  ChevronRight,
+  GitFork,
   Car,
   Globe2,
   Helicopter,
@@ -16,6 +19,9 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-vue-next";
+import { hazardsByKind, stages, nextPhase } from "./Incidents.vue";
+import type { Hazard } from "./live";
+import { closureFraction } from "./motion";
 import atlas from "./atlas.json";
 import { cities } from "./transport";
 import type { T } from "./scenario";
@@ -31,6 +37,7 @@ type Route = {
   label: string;
   road: boolean;
   active: boolean;
+  path?: [number, number][];
 };
 type Coord = [number, number]; // longitude, latitude
 type Point = { x: number; y: number };
@@ -41,6 +48,8 @@ const props = defineProps<{
   routes: Route[];
   selected: number;
   focus: number;
+  hazards?: Hazard[];
+  time?: number;
 }>();
 const emit = defineEmits<{ select: [index: number]; focus: [id: number] }>();
 const icons = {
@@ -75,14 +84,21 @@ function arc([x, y]: Coord, [u, v]: Coord, kind: string): Coord[] {
     return [x + (u - x) * t, y + (v - y) * t + 2 * t * (1 - t) * bend];
   });
 }
-function makeTrack(from: number, to: number, kind: string, road: boolean) {
-  const path = road ? roadPath(from, to) : null;
-  const mapped = !!path && path.length >= 2;
-  const points = mapped ? path : arc(coords(from), coords(to), kind);
+function makeTrack(
+  from: number,
+  to: number,
+  kind: string,
+  road: boolean,
+  detour?: Coord[],
+) {
+  const path = detour ?? (road ? roadPath(from, to) : null);
+  const mapped = road && !!path && path.length >= 2;
+  const points =
+    path && path.length >= 2 ? path : arc(coords(from), coords(to), kind);
   const km = [0];
   for (let i = 1; i < points.length; i++)
     km.push(km[i - 1] + distance(points[i - 1], points[i]));
-  return { points, km, mapped };
+  return { points, km, mapped, detour };
 }
 type Track = ReturnType<typeof makeTrack>;
 // Keep geometry stable while the strategy clock updates progress.
@@ -93,11 +109,15 @@ const journeys = computed(() => {
     const from = props.bases[route.from]?.place,
       to = props.bases[route.to]?.place;
     if (!cities[from] || !cities[to]) return [];
-    const key = [from, to, route.kind, route.road].join("/");
+    const detour =
+      route.path && route.path.length >= 2 ? route.path : undefined;
+    const key = [from, to, route.kind, route.road, detour ? route.id : ""].join(
+      "/",
+    );
     used.add(key);
     let track = trackCache.get(key);
-    if (!track) {
-      track = makeTrack(from, to, route.kind, route.road);
+    if (!track || track.detour !== detour) {
+      track = makeTrack(from, to, route.kind, route.road, detour);
       trackCache.set(key, track);
     }
     return [{ route, track }];
@@ -132,15 +152,24 @@ const compact = computed(() => width.value < 540);
 const zoom = ref(1),
   pan = ref({ x: 0, y: 0 });
 const view = ref<"local" | "regional" | "route">("local");
-const focusTrack = computed(
-  () => journeys.value.find((j) => j.route.id === props.focus)?.track,
+const focused = computed(() =>
+  journeys.value.find((j) => j.route.id === props.focus),
 );
+const focusTrack = computed(() => focused.value?.track);
+const following = ref(false);
+function follow() {
+  const enable = !following.value;
+  reset("route");
+  following.value = enable;
+  if (enable) zoom.value = 3;
+}
 const codes = computed(
   () => new Set(props.bases.map((b) => cities[b.place]?.country)),
 );
 const panama = computed(() => codes.value.size === 1 && codes.value.has("PAN"));
 const borders = Object.entries(atlas.paths);
 function reset(mode: typeof view.value = "local") {
+  following.value = false;
   view.value = mode;
   zoom.value = 1;
   pan.value = { x: 0, y: 0 };
@@ -149,9 +178,12 @@ watch(
   () => props.bases.map((b) => b.place).join(),
   () => reset(),
 );
-watch(focusTrack, (track) => {
-  if (view.value === "route") reset(track ? "route" : "local");
-});
+watch(
+  () => focused.value?.route.id,
+  (id) => {
+    if (view.value === "route") reset(id == null ? "local" : "route");
+  },
+);
 const observer = new ResizeObserver(([entry]) => {
   const box = entry.contentRect;
   if (box.width && box.height) {
@@ -190,7 +222,11 @@ const frame = computed(() => {
       }
     }
   }
-  const lat = (north + south) / 2;
+  const center =
+    following.value && focused.value
+      ? position(focused.value.track, focused.value.route.progress).coord
+      : [(west + east) / 2, (north + south) / 2];
+  const lat = center[1];
   const aspect = Math.cos(lat * rad);
   const k =
     Math.min(
@@ -199,7 +235,7 @@ const frame = computed(() => {
       Math.max(1, height.value - 136) / Math.max(0.08, north - south),
     ) * zoom.value;
   const sx = k * aspect;
-  const tx = width.value / 2 - (sx * (west + east)) / 2 + pan.value.x;
+  const tx = width.value / 2 - sx * center[0] + pan.value.x;
   const ty = height.value / 2 + lat * k + pan.value.y;
   return {
     sx,
@@ -254,12 +290,14 @@ const lines = computed(() =>
         route,
         raw,
         mapped: track.mapped,
+        detour: !!track.detour,
         path: points.path,
         traveled: route.active
           ? pathOf([...points.points.slice(0, hi), raw])
           : "",
-        color:
-          route.kind === "ambulance"
+        color: track.detour
+          ? "#7047b7"
+          : route.kind === "ambulance"
             ? "#ad4138"
             : route.kind === "boat"
               ? "#125293"
@@ -328,9 +366,72 @@ const markers = computed(() => {
   });
   return pins;
 });
+const catalog = computed(() => hazardsByKind(props.t));
+const phase = computed(() => stages(props.t));
+const riskColors = ["#a4630b", "#b43328", "#186aa0"];
+const currentRisk = ref(-1);
+// A bridge event applies to a connection. Its map symbol represents that
+// simulated cutoff on the original route, not a surveyed structure.
+const warnings = computed(() =>
+  (props.hazards || [])
+    .flatMap((event, id) => {
+      const base = props.bases[event.base];
+      if (!base || event.stage >= 3) return [];
+      const via =
+        event.kind === "bridge" && event.via != null
+          ? props.bases[event.via]
+          : undefined;
+      const center = via
+        ? position(
+            makeTrack(via.place, base.place, "truck", true),
+            closureFraction(via.place, base.place),
+          ).coord
+        : coords(base.place);
+      const name = via ? via.name + " → " + base.name : base.name;
+      const item = catalog.value[event.kind];
+      return [
+        { event, center, name, id, item, color: riskColors[event.stage] },
+      ];
+    })
+    .sort(
+      (a, b) =>
+        Number(b.event.stage === 1) - Number(a.event.stage === 1) ||
+        b.event.severity - a.event.severity ||
+        a.event.start - b.event.start,
+    ),
+);
+const selectedWarning = computed(
+  () =>
+    warnings.value.find((r) => r.id === currentRisk.value) ?? warnings.value[0],
+);
+function cycleWarning() {
+  const i = warnings.value.indexOf(selectedWarning.value);
+  currentRisk.value = warnings.value[(i + 1) % warnings.value.length].id;
+}
+const risks = computed(() => {
+  const occupied = markers.value.map((m) => m.anchor);
+  return warnings.value.flatMap((r) => {
+    const raw = project(r.center);
+    if (!inFrame(raw)) return [];
+    const anchor = overview.value
+      ? { ...raw, w: 8, h: 8 }
+      : badge(raw, occupied, compact.value ? 23 : 28);
+    return [
+      {
+        ...r,
+        raw,
+        anchor,
+        radius: overview.value
+          ? 8
+          : (compact.value ? 19 : 25) +
+            r.event.severity * (compact.value ? 5 : 8),
+      },
+    ];
+  });
+});
 const labels = computed(() => {
   const placed: Rect[] = [];
-  for (const p of [...markers.value, ...vehicles.value]) {
+  for (const p of [...markers.value, ...risks.value, ...vehicles.value]) {
     placed.push(p.anchor);
     if (p.anchor.x !== p.raw.x || p.anchor.y !== p.raw.y)
       placed.push({ ...p.raw, w: 4, h: 4 });
@@ -382,7 +483,7 @@ const labels = computed(() => {
 });
 const vehicles = computed(() => {
   if (overview.value) return [];
-  const occupied = markers.value.map((m) => m.anchor);
+  const occupied = [...markers.value, ...risks.value].map((m) => m.anchor);
   return lines.value
     .filter((l) => l.route.active && inFrame(l.raw))
     .reverse()
@@ -396,7 +497,7 @@ const vehicles = computed(() => {
     });
 });
 const leaders = computed(() =>
-  [...markers.value, ...vehicles.value].filter(
+  [...markers.value, ...risks.value, ...vehicles.value].filter(
     (p) => p.anchor.x !== p.raw.x || p.anchor.y !== p.raw.y,
   ),
 );
@@ -418,6 +519,10 @@ function offset(x: number, y: number) {
   pan.value = { x: clamp(x, -maxX, maxX), y: clamp(y, -maxY, maxY) };
 }
 function scale(by: number, x = 0, y = 0) {
+  if (following.value) {
+    x = 0;
+    y = 0;
+  }
   const old = zoom.value;
   zoom.value = clamp(old * by, 1, 32);
   const ratio = zoom.value / old;
@@ -436,6 +541,7 @@ function wheel(event: WheelEvent) {
 let drag: { x: number; y: number; pointer: number } | undefined;
 function down(event: PointerEvent) {
   if (
+    following.value ||
     zoom.value <= 1 ||
     event.button !== 0 ||
     (event.target as Element).closest("button,a")
@@ -453,7 +559,11 @@ function move(event: PointerEvent) {
     offset(event.clientX - drag.x, event.clientY - drag.y);
 }
 function keyboard(event: KeyboardEvent) {
-  if (event.target !== surface.value) return;
+  if (
+    event.target !== surface.value ||
+    (following.value && event.key.startsWith("Arrow"))
+  )
+    return;
   const { x, y } = pan.value;
   switch (event.key) {
     case "+":
@@ -497,7 +607,7 @@ function keyboard(event: KeyboardEvent) {
           'Network map. Zoom with plus and minus, pan with arrow keys.',
         )
       "
-      :class="{ pannable: zoom > 1 }"
+      :class="{ pannable: zoom > 1 && !following }"
       @keydown="keyboard"
       @wheel="wheel"
       @pointerdown="down"
@@ -571,8 +681,22 @@ function keyboard(event: KeyboardEvent) {
             {{ t(p.es, p.en) }}
           </text>
         </template>
+        <circle
+          v-for="r in risks"
+          :key="'halo' + r.id"
+          class="risk-halo"
+          :cx="r.raw.x"
+          :cy="r.raw.y"
+          :r="r.radius"
+          :stroke="r.color"
+          :fill="r.color"
+          :fill-opacity="r.event.stage === 1 ? 0.18 : 0.09"
+          :stroke-width="selectedWarning?.id === r.id ? 2 : 1.2"
+          :stroke-dasharray="r.event.stage === 1 ? undefined : '4 4'"
+        />
         <g
           v-for="l in lines"
+          :class="{ detour: l.detour }"
           :key="l.route.id"
           fill="none"
           stroke-linejoin="round"
@@ -590,10 +714,11 @@ function keyboard(event: KeyboardEvent) {
             :stroke="l.color"
             :stroke-dasharray="l.mapped ? undefined : '5 6'"
             :stroke-width="l.route.id === focus ? 3.7 : 2.8"
-            :opacity="l.route.active ? 0.46 : 0.88"
+            :opacity="l.route.active ? 0.35 : 0.88"
           />
           <path
             v-if="l.traveled"
+            class="traveled"
             :d="l.traveled"
             :stroke="l.color"
             :stroke-width="l.route.id === focus ? 4.5 : 3.5"
@@ -672,6 +797,23 @@ function keyboard(event: KeyboardEvent) {
       >
         <span>{{ p.name }}</span>
       </button>
+      <template v-if="!overview">
+        <button
+          v-for="r in risks"
+          type="button"
+          :key="'hazard' + r.id"
+          class="risk-pin"
+          :style="{ ...pos(r.anchor), '--risk': r.color }"
+          :aria-pressed="selectedWarning?.id === r.id"
+          :title="r.item.title + ' · ' + r.name + ' · ' + phase[r.event.stage]"
+          :aria-label="
+            r.item.title + ' · ' + r.name + ' · ' + phase[r.event.stage]
+          "
+          @click="currentRisk = r.id"
+        >
+          <component :is="r.item.icon" />
+        </button>
+      </template>
       <button
         type="button"
         v-for="v in vehicles"
@@ -719,6 +861,53 @@ function keyboard(event: KeyboardEvent) {
         {{ scaleBar.label }}
       </div>
     </div>
+    <div v-if="focused?.route.active" class="route-info">
+      <div>
+        <strong>{{ focused.route.label }}</strong>
+        <span
+          >{{ cities[bases[focused.route.from].place].name }} →
+          {{ cities[bases[focused.route.to].place].name }} ·
+          {{ Math.floor(focused.route.progress * 100) }} %
+          {{ t("del tramo", "of leg") }}</span
+        >
+      </div>
+      <button
+        class="follow-unit"
+        type="button"
+        :aria-pressed="following"
+        @click="follow"
+      >
+        <Navigation />{{
+          following ? t("Ver ruta", "Fit route") : t("Seguir", "Follow")
+        }}
+      </button>
+    </div>
+    <div
+      v-if="selectedWarning"
+      class="risk-info"
+      :style="{ '--risk': selectedWarning.color }"
+    >
+      <component :is="selectedWarning.item.icon" />
+      <div>
+        <strong
+          >{{ selectedWarning.item.title }} · {{ selectedWarning.name }}</strong
+        >
+        <span
+          >{{ phase[selectedWarning.event.stage] }} · {{ t("Nivel", "Level") }}
+          {{ selectedWarning.event.severity }} ·
+          {{ nextPhase(selectedWarning.event, time ?? 0, t) }}</span
+        >
+      </div>
+      <button
+        type="button"
+        v-if="warnings.length > 1"
+        @click="cycleWarning"
+        :aria-label="t('Siguiente aviso', 'Next warning')"
+      >
+        {{ warnings.indexOf(selectedWarning) + 1 }} / {{ warnings.length
+        }}<ChevronRight />
+      </button>
+    </div>
     <div class="map-key">
       <span><Warehouse />{{ t("Acopio", "Hub") }}</span>
       <span><House />{{ t("Comunidad", "Community") }}</span>
@@ -728,6 +917,12 @@ function keyboard(event: KeyboardEvent) {
       <span v-if="lines.some((l) => !l.mapped)"
         ><i class="dashed" />{{ t("Trazo estimado", "Estimated path") }}</span
       >
+      <span v-if="lines.some((l) => l.detour)" class="detour-label"
+        ><GitFork />{{ t("Desvío", "Detour") }}</span
+      >
+      <span v-if="risks.length" class="illustrative">{{
+        t("Halos y puentes ilustrativos", "Illustrative rings and bridges")
+      }}</span>
       <small
         >Natural Earth
         <template v-if="hasRoad">
@@ -1004,6 +1199,108 @@ function keyboard(event: KeyboardEvent) {
   }
   .layers button {
     padding: 0 6px;
+  }
+}
+.risk-pin {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  border: 2px solid white;
+  border-radius: 9px;
+  color: white;
+  background: var(--risk);
+  width: 28px;
+  height: 28px;
+  box-shadow: 0 2px 5px #17364636;
+}
+.risk-pin[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--risk),
+    0 2px 6px #17364640;
+}
+.risk-pin svg {
+  width: 16px;
+  height: 16px;
+}
+.risk-info,
+.route-info {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 18px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.route-info {
+  background: #f5f9f9;
+}
+.risk-info {
+  color: var(--risk);
+  background: color-mix(in srgb, var(--risk) 6%, white);
+}
+.risk-info div,
+.route-info div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.risk-info span,
+.route-info span {
+  display: block;
+  margin-top: 3px;
+  color: #405961;
+  line-height: 1.35;
+}
+.risk-info button,
+.follow-unit {
+  margin-left: auto;
+  white-space: nowrap;
+  gap: 4px;
+  font-size: 12px;
+  min-height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.follow-unit {
+  color: var(--dark);
+  padding: 6px 10px;
+  background: white;
+  border: 1px solid #bed5ce;
+}
+.follow-unit[aria-pressed="true"] {
+  background: var(--teal);
+  color: white;
+}
+.follow-unit svg {
+  width: 14px;
+  height: 14px;
+}
+.map-key .detour-label,
+.map-key .detour-label svg {
+  color: #7047b7;
+}
+.illustrative {
+  font-size: 11px;
+}
+@container (max-width:540px) {
+  .risk-pin {
+    width: 23px;
+    height: 23px;
+    border-radius: 7px;
+  }
+  .risk-pin svg {
+    width: 14px;
+    height: 14px;
+  }
+  .route-info,
+  .risk-info {
+    padding: 10px 12px;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .follow-unit {
+    font-size: 11px;
+    padding: 5px 8px;
   }
 }
 </style>

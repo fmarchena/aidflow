@@ -25,6 +25,9 @@ import {
   FlaskConical,
   ClipboardList,
 } from "lucide-vue-next";
+import CommandCenter from "./CommandCenter.vue";
+import Cooperation from "./Cooperation.vue";
+import { viaPath } from "./motion";
 import StrategyStats from "./StrategyStats.vue";
 import LiveMap from "./LiveMap.vue";
 import LiveEditor from "./LiveEditor.vue";
@@ -44,7 +47,24 @@ import type { Trip, Command, Mission, Editor, Kind, Skill } from "./live";
 const props = defineProps<{ t: T; name: string }>();
 const { t } = props;
 defineEmits<{ scenario: []; catalog: [] }>();
-const { s, send, time, today, read, issue, busy, quote, sync } = liveClock();
+const controller = liveClock();
+const { s, send, time, today, read, issue, busy, quote, sync, readOnly, room } =
+  controller;
+const locked = computed(() => busy.value || readOnly.value);
+const center = ref<InstanceType<typeof CommandCenter>>();
+function useOrder(m: Mission) {
+  Object.assign(order, m);
+  selected.value = m.from;
+  focus.value = -1;
+  pane.value = 0;
+  plan();
+  showDetail();
+}
+function followTransfer(id: number) {
+  selectTrip(id);
+  showDetail();
+}
+
 const selected = ref(0),
   pane = ref(0),
   focus = ref(-1),
@@ -97,9 +117,13 @@ const running = computed(() =>
     .filter((x) => x.j.back > s.value!.elapsed),
 );
 const isBusy = (i: number, person = false) =>
+  (person
+    ? !!s.value?.duty?.[i] &&
+      (!s.value.duty[i].available || s.value.duty[i].until > time.value)
+    : (s.value?.machines?.[i]?.ready ?? 0) > time.value) ||
   running.value.some(({ j }) =>
     person
-      ? j.order.driver === i || j.order.medic === i
+      ? j.order.driver === i || j.order.medic === i || j.motion?.relief === i
       : j.order.vehicle === i,
   );
 const fleet = computed(() =>
@@ -116,6 +140,7 @@ const drivers = computed(() =>
   crew.value.filter(
     ({ p, i }) =>
       p.skill === driverType.value &&
+      s.value?.machines?.[order.vehicle]?.relief !== i &&
       (vehicle.value?.owner != null
         ? vehicle.value.owner === i
         : !s.value!.fleet.some((v) => v.owner === i)),
@@ -129,7 +154,15 @@ const available = (base: number, id: number) =>
     .value!.bases[base].lots.filter(
       (l) => l.item === id && (!l.expires || l.expires >= today.value),
     )
-    .reduce((n, l) => n + l.qty, 0);
+    .reduce(
+      (n, l) =>
+        n +
+        l.qty -
+        (s.value!.bases[base].bay?.held.find(
+          (h) => h.item === l.item && h.expires === l.expires,
+        )?.qty ?? 0),
+      0,
+    );
 const incoming = (base: number, id: number) =>
   s
     .value!.trips.filter(
@@ -225,9 +258,31 @@ watch(
   },
 );
 watch(
-  () => !!s.value,
+  [
+    () => !!s.value,
+    () => room.value?.alias,
+    () => room.value?.role,
+    () => room.value?.expires,
+  ],
   (ok) => {
-    if (ok) align();
+    if (ok[0]) {
+      selected.value = 0;
+      focus.value = -1;
+      pane.value = 0;
+      editor.value = undefined;
+      order.from = 0;
+      order.to = 1;
+      order.item = 0;
+      align();
+      plan();
+    }
+  },
+);
+watch(
+  () => s.value?.machines?.[order.vehicle]?.relief,
+  () => {
+    if (s.value && !drivers.value.some((d) => d.i === order.driver))
+      order.driver = preferredDriver();
   },
 );
 watch(
@@ -241,6 +296,8 @@ watch(
     order,
     pane,
     () => s.value?.revision,
+    () => s.value?.bulletins?.at(-1)?.at,
+    () => s.value?.next_event,
     () => s.value?.trips.filter((j) => j.done).length,
     () => s.value?.trips.filter((j) => j.back <= s.value!.elapsed).length,
     today,
@@ -269,9 +326,14 @@ function remaining(id: number) {
   const used = s.value!.trips.reduce(
     (n, j) =>
       n +
-      ((j.order.driver === id || j.order.medic === id) &&
+      ((j.order.driver === id ||
+        j.order.medic === id ||
+        j.motion?.relief === id) &&
       Math.floor(j.start / 86400) === Math.floor(time.value / 86400)
-        ? j.back - j.start
+        ? Math.ceil(
+            (j.back - j.start) /
+              (j.motion?.relief != null && j.order.medic !== id ? 2 : 1),
+          )
         : 0),
     0,
   );
@@ -299,6 +361,7 @@ function selectTrip(id: number) {
   }
 }
 function edit(mode: Editor) {
+  if (readOnly.value) return;
   issue.value = "";
   editor.value = mode;
 }
@@ -318,7 +381,10 @@ function compose() {
 }
 const msg = computed(() => problem(issue.value, t));
 async function save(cmd: Command) {
-  if (!(await send(cmd))) return;
+  if (!(await send(cmd))) {
+    if (issue.value === "queued") editor.value = undefined;
+    return;
+  }
   editor.value = undefined;
   if (cmd.type === "add_base") {
     choose(s.value!.bases.length - 1);
@@ -363,8 +429,25 @@ async function launch() {
   if (play) await send({ type: "speed", rate: speed.value });
 }
 function phase(j: Trip) {
+  if (j.motion?.blocked) return t("Acceso cerrado", "Access closed");
   if (j.back <= time.value) return t("De vuelta en base", "Back at base");
+  if (
+    j.motion?.breakdown &&
+    s.value!.machines[j.order.vehicle].ready > time.value
+  )
+    return t("Avería", "Breakdown");
+  if (
+    j.motion?.legs?.some(
+      (l, i, a) =>
+        i > 0 &&
+        l.start > time.value &&
+        a[i - 1].end <= time.value &&
+        a[i - 1].end !== j.arrive,
+    )
+  )
+    return t("En espera", "Waiting");
   if (j.hold > time.value) return t("Demora", "Delayed");
+  if (time.value < j.start + (j.queue ?? 0)) return t("En cola", "In queue");
   if (j.depart > time.value) return t("Preparación", "Loading");
   if (j.arrive > time.value) return t("En camino", "En route");
   if (!progress(j, time.value).returning)
@@ -386,8 +469,14 @@ const tracks = computed(() => {
       to: returning ? m.from : m.to,
       kind: v.fleet[m.vehicle].kind,
       progress: p,
-      label: v.fleet[m.vehicle].name + " · " + phase(j),
+      label: display(v.fleet[m.vehicle].name, t) + " · " + phase(j),
       road: returning ? j.return_road : j.road,
+      path: (returning ? j.motion?.reverse : j.motion?.detour)
+        ? viaPath(
+            v.bases[returning ? m.to : m.from].place,
+            v.bases[returning ? m.from : m.to].place,
+          )
+        : undefined,
       active: true,
     };
   });
@@ -403,10 +492,13 @@ const tracks = computed(() => {
       to: order.to,
       kind: vehicle.value.kind,
       progress: 0,
-      label: vehicle.value.name,
+      label: display(vehicle.value.name, t),
       road:
         driverType.value === "driver" &&
         roadKm(v.bases[order.from].place, destination.value.place) != null,
+      path: estimate.value?.motion?.detour
+        ? viaPath(v.bases[order.from].place, destination.value.place)
+        : undefined,
       active: false,
     });
   }
@@ -470,18 +562,23 @@ watch(message, (v) => {
         <button class="secondary scenario" @click="$emit('scenario')">
           <RotateCcw />{{ name }}
         </button>
-        <button class="secondary join" @click="edit('join')" :disabled="!s">
+        <button
+          class="secondary join"
+          @click="edit('join')"
+          :disabled="!s || readOnly"
+        >
           <UsersRound />{{ t("Voluntariado", "Volunteers") }}
         </button>
         <button
           class="primary add-base"
           @click="edit('add_base')"
-          :disabled="!s"
+          :disabled="!s || readOnly"
         >
           <Plus />{{ t("Nuevo punto", "Add location") }}
         </button>
       </div>
     </div>
+    <Cooperation :controller="controller" :t="t" />
     <div class="alert5" v-if="msg && !editor" role="alert">
       <AlertTriangle />{{ msg
       }}<button
@@ -511,6 +608,21 @@ watch(message, (v) => {
           </div>
         </div>
       </div>
+      <CommandCenter
+        v-if="s.care"
+        :key="room?.expires"
+        ref="center"
+        :s="s"
+        :t="t"
+        :time="time"
+        :order="order"
+        :busy="locked"
+        :send="send"
+        :advise="controller.advise"
+        :issue="msg"
+        @apply="useOrder"
+        @sent="followTransfer"
+      />
       <div class="grid5">
         <section class="panel map5" ref="mapPanel">
           <div class="timebar">
@@ -532,7 +644,7 @@ watch(message, (v) => {
             <div class="controls">
               <button
                 class="play"
-                :disabled="busy"
+                :disabled="locked"
                 @click="send({ type: 'speed', rate: s.rate ? 0 : speed })"
                 :title="
                   s.rate
@@ -551,7 +663,7 @@ watch(message, (v) => {
                 name="speed"
                 v-model.number="speed"
                 :aria-label="t('Velocidad del reloj', 'Clock speed')"
-                :disabled="busy"
+                :disabled="locked"
                 @change="s.rate && send({ type: 'speed', rate: speed })"
               >
                 <option v-for="v in [1, 60, 300, 900]" :value="v">
@@ -560,17 +672,17 @@ watch(message, (v) => {
               </select>
               <button
                 class="next-step"
-                :disabled="busy"
+                :disabled="locked"
                 @click="send({ type: 'next' })"
                 :title="
                   t(
-                    'Avanzar hasta la siguiente llegada o regreso y pausar',
-                    'Jump to next arrival or return and pause',
+                    'Avanzar al próximo cambio y pausar',
+                    'Jump to next change and pause',
                   )
                 "
               >
                 <FastForward />{{
-                  running.length
+                  s.next_event
                     ? t("Siguiente hito", "Next event")
                     : t("Día siguiente", "Next day")
                 }}
@@ -580,13 +692,24 @@ watch(message, (v) => {
           <LiveMap
             :bases="s.bases"
             :routes="tracks"
+            :time="time"
+            :hazards="s.hazards"
             :selected="selected"
             :focus="focus"
             :t="t"
             @select="choose"
             @focus="selectTrip"
           />
-          <div class="map-foot">
+          <div v-if="!sync" class="map-foot">
+            {{
+              t(
+                "Posiciones estimadas desde el último contacto",
+                "Positions estimated since last contact",
+              )
+            }}
+            · {{ iso(s.date, s.elapsed) }} {{ clock(s.elapsed) }}
+          </div>
+          <div v-else class="map-foot">
             <FlaskConical />{{
               t(
                 "Posiciones simuladas. Selecciona un punto para ver existencias o necesidades.",
@@ -709,7 +832,7 @@ watch(message, (v) => {
                       :value="i"
                       :disabled="isBusy(i)"
                     >
-                      {{ v.name }}
+                      {{ display(v.name, t) }}
                       {{ isBusy(i) ? t("· ocupado", "· busy") : "" }}
                     </option>
                   </select></label
@@ -724,7 +847,7 @@ watch(message, (v) => {
                       :value="i"
                       :disabled="isBusy(i, true)"
                     >
-                      {{ p.name }}
+                      {{ display(p.name, t) }}
                       {{ isBusy(i, true) ? t("· ocupado", "· busy") : "" }}
                     </option>
                   </select></label
@@ -752,7 +875,7 @@ watch(message, (v) => {
                     :value="i"
                     :disabled="isBusy(i, true)"
                   >
-                    {{ p.name }}
+                    {{ display(p.name, t) }}
                   </option>
                 </select></label
               >
@@ -780,6 +903,13 @@ watch(message, (v) => {
                 <small
                   >{{ t("Ida y vuelta", "Round trip") }}
                   {{ estimate.km + estimate.return_km }} km ·
+                  {{ estimate.motion?.fuel }} L ·
+                  <b v-if="estimate.queue"
+                    >{{ t("Cola", "Queue") }} {{ duration(estimate.queue) }} ·
+                  </b>
+                  <b v-if="estimate.motion?.detour"
+                    >{{ t("Desvío", "Detour") }} ·
+                  </b>
                   {{ duration(estimate.back - estimate.start) }}</small
                 >
               </div>
@@ -797,6 +927,15 @@ watch(message, (v) => {
               <small v-else>{{
                 t("Calculando recorrido…", "Calculating route…")
               }}</small>
+              <button
+                type="button"
+                class="text compare-routes"
+                @click="center?.open('advice')"
+              >
+                <Route />{{
+                  t("Comparar opciones de envío", "Compare options")
+                }}
+              </button>
               <label class="autoplay" v-if="!s.rate"
                 ><input type="checkbox" v-model="auto" />{{
                   t("Activar reloj al salir", "Start clock on dispatch")
@@ -805,7 +944,7 @@ watch(message, (v) => {
               >
               <button
                 class="primary launch5"
-                :disabled="!estimate || busy || pending"
+                :disabled="!estimate || locked || pending"
               >
                 <Navigation />{{ t("Iniciar viaje", "Start trip") }}
               </button>
@@ -819,7 +958,11 @@ watch(message, (v) => {
                       : t("Comunidad", "Community")
                   }}
                 </h2>
-                <button class="text access" @click="edit('access')">
+                <button
+                  class="text access"
+                  :disabled="locked"
+                  @click="edit('access')"
+                >
                   <Settings2 />{{ t("Acceso", "Access") }}
                 </button>
               </div>
@@ -893,6 +1036,7 @@ watch(message, (v) => {
               }}</small>
               <button
                 class="secondary supply-edit"
+                :disabled="locked"
                 @click="edit(b.kind === 'hub' ? 'donate' : 'need')"
               >
                 <PackagePlus />{{
@@ -939,7 +1083,8 @@ watch(message, (v) => {
                 >
                   <button class="triphead" @click="selectTrip(id)">
                     <span
-                      >#{{ id + 1 }} · {{ s.fleet[j.order.vehicle].name }}</span
+                      >#{{ id + 1 }} ·
+                      {{ display(s.fleet[j.order.vehicle].name, t) }}</span
                     ><b>{{ phase(j) }}</b>
                   </button>
                   <strong
@@ -947,10 +1092,10 @@ watch(message, (v) => {
                     {{ s.bases[j.order.to].name }}</strong
                   >
                   <small
-                    >{{ s.people[j.order.driver].name }}
+                    >{{ display(s.people[j.order.driver].name, t) }}
                     {{
                       j.order.medic != null
-                        ? " + " + s.people[j.order.medic].name
+                        ? " + " + display(s.people[j.order.medic].name, t)
                         : ""
                     }}
                     · {{ usd(j.cost) }}</small
@@ -978,18 +1123,45 @@ watch(message, (v) => {
                       >{{ t("· Pérdida", "· Lost") }} {{ j.lost }}</b
                     ></small
                   >
-                  <small
+                  <small v-if="j.motion?.blocked">{{
+                    t(
+                      "Horario pendiente de reapertura",
+                      "Times pending reopening",
+                    )
+                  }}</small>
+                  <small v-else
                     >{{ t("Llegada", "Arrival") }} {{ iso(s.date, j.arrive) }}
                     {{ clock(j.arrive).slice(0, 5) }} ·
                     {{ t("Regreso", "Return") }} {{ when(j.back) }}</small
                   >
-                  <small v-if="j.delay"
+                  <small v-if="j.motion">
+                    <b v-if="j.motion.detour || j.motion.reverse"
+                      >{{ t("Desvío OSM", "OSM detour") }} · </b
+                    >{{ j.motion.fuel }} L
+                    <span v-if="j.motion.rest">
+                      · {{ t("Pausas", "Breaks") }}
+                      {{ duration(j.motion.rest) }}</span
+                    >
+                    <span v-if="j.motion.relief != null">
+                      · {{ t("Relevo", "Relief") }}
+                      {{ display(s.people[j.motion.relief].name, t) }}</span
+                    >
+                    <span v-if="j.motion.handoff != null">
+                      · {{ t("Transbordo", "Relay") }} #{{
+                        j.motion.handoff + 1
+                      }}</span
+                    >
+                  </small>
+                  <small v-if="j.queue"
+                    >{{ t("Cola de carga", "Loading queue") }} ·
+                    {{ duration(j.queue) }}</small
+                  ><small v-if="j.delay"
                     >{{ t("Demora", "Delay") }} +{{ duration(j.delay) }}</small
                   >
                   <button
                     v-if="!j.done"
                     class="text hold"
-                    :disabled="busy"
+                    :disabled="locked"
                     @click="send({ type: 'delay', trip: id, minutes: 30 })"
                   >
                     <Clock3 />{{ t("Simular demora", "Simulate delay") }} +30
@@ -1008,10 +1180,18 @@ watch(message, (v) => {
                 </h2>
               </div>
               <div class="pair">
-                <button class="secondary join2" @click="edit('join')">
+                <button
+                  class="secondary join2"
+                  :disabled="locked"
+                  @click="edit('join')"
+                >
                   <Plus />{{ t("Voluntario", "Volunteer") }}
                 </button>
-                <button class="secondary fleet5" @click="edit('fleet')">
+                <button
+                  class="secondary fleet5"
+                  :disabled="locked"
+                  @click="edit('fleet')"
+                >
                   <Plus />{{ t("Vehículo", "Vehicle") }}
                 </button>
               </div>
@@ -1028,9 +1208,11 @@ watch(message, (v) => {
               <div class="teamfeed">
                 <div v-for="{ v, i } in fleet" class="person5">
                   <b
-                    >{{ v.name }}
+                    >{{ display(v.name, t) }}
                     {{
-                      v.owner != null ? "· " + s.people[v.owner].name : ""
+                      v.owner != null
+                        ? "· " + display(s.people[v.owner].name, t)
+                        : ""
                     }}</b
                   ><small
                     >{{ kindName(v.kind) }} · {{ v.speed }} km/h · {{ v.kg }} kg
@@ -1047,7 +1229,7 @@ watch(message, (v) => {
                   </button>
                 </div>
                 <div v-for="{ p, i } in crew" class="person5">
-                  <b>{{ p.name }}</b><small
+                  <b>{{ display(p.name, t) }}</b><small
                     >{{ skillName(p.skill) }} · {{ duration(remaining(i)) }} /
                     {{ p.hours }} h</small
                   ><span>{{
@@ -1066,7 +1248,7 @@ watch(message, (v) => {
       <StrategyStats :s="s" :time="time" :t="t" />
       <div class="head5 sub5">
         <h2><Warehouse />{{ t("Inventario por centro", "Stock by hub") }}</h2>
-        <button class="text" @click="edit('donate')">
+        <button class="text" :disabled="locked" @click="edit('donate')">
           <PackagePlus />{{ t("Donar lote", "Donate stock") }}
         </button>
       </div>
@@ -1093,7 +1275,7 @@ watch(message, (v) => {
       </div>
       <div class="head5 sub5">
         <h2><HeartPulse />{{ t("Necesidades pendientes", "Unmet needs") }}</h2>
-        <button class="text" @click="edit('need')">
+        <button class="text" :disabled="locked" @click="edit('need')">
           <Plus />{{ t("Necesidad", "Need") }}
         </button>
       </div>
@@ -1203,7 +1385,7 @@ watch(message, (v) => {
         :mode="editor"
         :state="s"
         :selected="selected"
-        :busy="busy"
+        :busy="locked"
         :problem="msg"
         :t="t"
         :today="today"

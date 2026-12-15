@@ -108,6 +108,17 @@ export const display = (s: string, t: T) => {
     "Tormenta costera": t(s, "Coastal storm"),
     "Sequía regional": t(s, "Regional drought"),
     "Agua potable": t(s, "Drinking water"),
+    "Raciones frías": t(s, "Chilled meals"),
+    raciones: t(s, "meals"),
+    Botiquines: t(s, "First aid kits"),
+    "Auto solidario": t(s, "Volunteer car"),
+    "Avioneta 01": t(s, "Light plane 01"),
+    "Avión de carga": t(s, "Cargo plane"),
+    "Lancha 01": t(s, "Boat 01"),
+    "Ambulancia 01": t(s, "Ambulance 01"),
+    "Helicóptero 01": t(s, "Helicopter 01"),
+    "Camión 02": t(s, "Truck 02"),
+    "Auto 03": t(s, "Car 03"),
     "Refugio comunitario": t(s, "Community shelter"),
     Acompañamiento: t(s, "Companionship"),
     "Red de apoyo": t(s, "Support network"),
@@ -119,6 +130,9 @@ export const display = (s: string, t: T) => {
     "Brigada Norte": t(s, "North team"),
     "Brigada Sur": t(s, "South team"),
   };
+  if (/^Equipo \d{2}$/.test(s)) return t(s, s.replace("Equipo", "Team"));
+  if (/^Socorrista \d+$/.test(s))
+    return t(s, s.replace("Socorrista", "Responder"));
   return Object.hasOwn(labels, s) ? labels[s] : s;
 };
 export const pct = (a: number, b: number) =>

@@ -1488,6 +1488,18 @@ const metrics = computed(
     gap: 3px;
   }
 }
+@media (max-width: 344px) {
+  .top nav {
+    height: auto;
+    justify-content: space-around;
+    flex-wrap: wrap;
+    padding-bottom: 4px;
+  }
+  .top nav button {
+    height: 36px;
+    font-size: 12px;
+  }
+}
 @media (max-width: 370px) {
   nav button {
     font-size: 11px;

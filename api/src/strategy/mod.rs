@@ -1,12 +1,19 @@
 //! Independent real-time exercise, seeded from a session's initial catalog.
+mod advice;
+mod bay;
+mod care;
+mod events;
 mod http;
+mod motion;
 use crate::{
     availability::Day,
     logistics::{distance, known},
     operation::Operation,
     scenario::label,
 };
+use events::{Bulletin, Hazard, KindOfEvent};
 pub use http::register;
+use motion::{Duty, Link, Machine, Motion, Service};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::OnceLock};
 
@@ -83,7 +90,7 @@ enum Node {
     Site,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Item {
     name: String,
     unit: String,
@@ -97,8 +104,10 @@ struct Lot {
     qty: u32,
     expires: Option<Day>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Base {
+    #[serde(default)]
+    bay: bay::Bay,
     name: String,
     place: u32,
     kind: Node,
@@ -115,6 +124,7 @@ struct Base {
 impl Base {
     fn new(name: &str, place: u32, kind: Node, count: usize) -> Self {
         Self {
+            bay: Default::default(),
             name: name.into(),
             place,
             kind,
@@ -175,8 +185,10 @@ struct Mission {
     item: usize,
     qty: u32,
 }
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 struct Trip {
+    #[serde(default)]
+    queue: u64,
     order: Mission,
     km: u32,
     return_km: u32,
@@ -192,10 +204,67 @@ struct Trip {
     lots: Vec<Lot>,
     done: bool,
     lost: u32,
+    #[serde(default)]
+    receipt: Option<u32>,
+    #[serde(default)]
+    motion: Motion,
 }
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    Bay {
+        base: usize,
+        minutes: u32,
+        slots: u32,
+    },
+    Inspect {
+        base: usize,
+        item: usize,
+        expires: Option<Day>,
+        qty: u32,
+    },
+    Director {
+        seed: u32,
+        count: u32,
+    },
+    Hazard {
+        kind: KindOfEvent,
+        base: usize,
+        severity: u32,
+        after: u32,
+        hours: u32,
+        via: Option<usize>,
+    },
+    Exercise {
+        base: usize,
+        after: u32,
+    },
+    Advance {
+        minutes: u32,
+    },
+    Receipt {
+        trip: usize,
+        received: u32,
+    },
+    Service {
+        vehicle: usize,
+        mode: Service,
+    },
+    Duty {
+        person: usize,
+        available: bool,
+    },
+    Relief {
+        vehicle: usize,
+        person: Option<usize>,
+    },
+    Relay {
+        first: Mission,
+        second: Mission,
+    },
+    Care {
+        action: care::Action,
+    },
     Speed {
         rate: u32,
     },
@@ -240,8 +309,24 @@ enum Command {
         cargo: Option<Lot>,
     },
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Live {
+    #[serde(default)]
+    director: Option<events::Director>,
+    #[serde(default)]
+    care: care::Care,
+    #[serde(default)]
+    machines: Vec<Machine>,
+    #[serde(default)]
+    duty: Vec<Duty>,
+    #[serde(default)]
+    links: Vec<Link>,
+    #[serde(default)]
+    hazards: Vec<Hazard>,
+    #[serde(default)]
+    bulletins: Vec<Bulletin>,
+    #[serde(default)]
+    next_event: Option<u64>,
     revision: u32,
     epoch: u64,
     elapsed: u64,
@@ -370,6 +455,14 @@ impl Live {
             }
         }
         let mut live = Self {
+            care: Default::default(),
+            machines: Default::default(),
+            duty: Default::default(),
+            links: Default::default(),
+            hazards: Default::default(),
+            bulletins: Default::default(),
+            director: None,
+            next_event: Default::default(),
             revision: 0,
             epoch: now,
             elapsed: 8 * 3600,
@@ -436,27 +529,31 @@ impl Live {
                 hours: 12,
             });
         }
+        live.prepare();
+        live.next_event = live.milestone();
         live
     }
     fn day_at(&self, t: u64) -> Day {
         self.date.offset((t / DAY) as i64).unwrap_or(self.date)
     }
     fn tick(&mut self, now: u64) {
+        self.prepare();
         let delta = now.saturating_sub(self.epoch) * u64::from(self.rate) / 1000;
         self.epoch = now;
         self.advance(self.elapsed + delta);
     }
-    fn advance(&mut self, time: u64) {
-        self.elapsed = time;
+    fn deliver(&mut self) {
+        let time = self.elapsed;
         for j in 0..self.trips.len() {
             if self.trips[j].done || self.trips[j].arrive > time {
                 continue;
             }
             let day = self.day_at(self.trips[j].arrive);
+            let heat_loss = self.care_reject(self.trips[j].order.to, self.trips[j].order.item);
             let t = &mut self.trips[j];
             let b = &mut self.bases[t.order.to];
             for l in &t.lots {
-                if l.expires.is_some_and(|d| d < day) {
+                if heat_loss || l.expires.is_some_and(|d| d < day) {
                     t.lost += l.qty;
                 } else if b.kind == Node::Hub {
                     b.credit(l.clone());
@@ -468,6 +565,14 @@ impl Live {
                 b.treated += 1;
             }
             t.done = true;
+            let code = if b.kind == Node::Hub {
+                "transfer"
+            } else {
+                "arrived"
+            };
+            let base = t.order.to;
+            self.log(code, base, Some(j), 0, 0);
+            self.check_return(j);
         }
     }
     fn base(&self, k: usize, kind: Node) -> Check<&Base> {
@@ -512,21 +617,33 @@ impl Live {
                 .any(|(i, v)| v.owner == Some(id) && i != vehicle),
             "owner",
         )?;
+        ensure(self.duty[id].available, "unavailable")?;
+
         let mut used = 0;
-        for t in self
-            .trips
-            .iter()
-            .filter(|t| t.order.driver == id || t.order.medic == Some(id))
-        {
+        for t in self.trips.iter().filter(|t| {
+            t.order.driver == id || t.order.medic == Some(id) || t.motion.relief == Some(id)
+        }) {
             ensure(t.back <= self.elapsed, "busy")?;
             if t.start / DAY == self.elapsed / DAY {
-                used += t.back - t.start;
+                used += (t.back - t.start).div_ceil(
+                    if t.motion.relief.is_some() && t.order.medic != Some(id) {
+                        2
+                    } else {
+                        1
+                    },
+                );
             }
         }
-        ensure(used + seconds <= u64::from(p.hours) * 3600, "hours")
+        ensure(used + seconds <= u64::from(p.hours) * 3600, "hours")?;
+        ensure(self.duty[id].until <= self.elapsed, "fatigue")
     }
 
     fn quote(&self, m: &Mission) -> Check<Trip> {
+        let mut trip = self.basic_quote(m)?;
+        self.equip(&mut trip)?;
+        Ok(trip)
+    }
+    fn basic_quote(&self, m: &Mission) -> Check<Trip> {
         let a = self.base(m.from, Node::Hub)?;
         let b = self.bases.get(m.to).ok_or("base")?;
         ensure(m.from != m.to, "same")?;
@@ -556,11 +673,15 @@ impl Live {
         )?;
         let (km, road) = kind.route(a.place, b.place);
         let (return_km, return_road) = kind.route(b.place, a.place);
+        self.care_check(m.from, m.item, m.qty)?;
+        if b.kind == Node::Hub {
+            self.care_check(m.to, m.item, m.qty)?;
+        }
         let cost = u64::from(km + return_km) * u64::from(vehicle.cents);
         ensure(cost <= self.budget - self.spent, "budget")?;
         let travel =
             |distance: u32| (u64::from(distance) * 3600).div_ceil(u64::from(vehicle.speed));
-        let depart = self.elapsed + 300;
+        let (depart, queue) = self.loading(m.from);
         let arrive = depart + travel(km);
         let back = arrive + if m.medic.is_some() { 1800 } else { 600 } + travel(return_km);
         self.person(
@@ -568,7 +689,11 @@ impl Live {
             kind.skill(),
             m.from,
             m.vehicle,
-            back - self.elapsed,
+            (back - self.elapsed).div_ceil(if self.machines[m.vehicle].relief.is_some() {
+                2
+            } else {
+                1
+            }),
         )?;
         if let Some(id) = m.medic {
             self.person(id, Skill::Responder, m.from, m.vehicle, back - self.elapsed)?;
@@ -614,7 +739,10 @@ impl Live {
             {
                 continue;
             }
-            let qty = left.min(lot.qty);
+            let qty = left.min(lot.qty.saturating_sub(a.bay.held(lot)));
+            if qty == 0 {
+                continue;
+            }
             left -= qty;
             lots.push(Lot {
                 item: m.item,
@@ -624,6 +752,7 @@ impl Live {
         }
         ensure(left == 0, "stock")?;
         Ok(Trip {
+            queue,
             order: m.clone(),
             km,
             return_km,
@@ -639,6 +768,8 @@ impl Live {
             lots,
             done: false,
             lost: 0,
+            receipt: None,
+            motion: Motion::default(),
         })
     }
     fn donation(&mut self, base: usize, lot: &Lot) -> Check<()> {
@@ -651,6 +782,7 @@ impl Live {
             "expired",
         )?;
         self.space(base, lot)?;
+        self.care_check(base, lot.item, lot.qty)?;
         self.bases[base].credit(lot.clone());
         Ok(())
     }
@@ -674,36 +806,65 @@ impl Live {
         )
     }
     fn apply(&mut self, action: &Command) -> Check<()> {
+        self.prepare();
         match action {
+            Command::Hazard {
+                kind,
+                base,
+                severity,
+                after,
+                hours,
+                via,
+            } => self.schedule(*kind, *base, *severity, *after, *hours, *via)?,
+            Command::Exercise { base, after } => self.exercise(*base, *after)?,
+            Command::Advance { minutes } => {
+                ensure((1..=10080).contains(minutes), "amount")?;
+                self.advance(self.elapsed + u64::from(*minutes) * 60);
+                self.rate = 0;
+            }
+            Command::Care { action } => self.care_action(action)?,
+            Command::Receipt { trip, received } => self.receive(*trip, *received)?,
+            Command::Bay {
+                base,
+                minutes,
+                slots,
+            } => self.configure(*base, *minutes, *slots)?,
+            Command::Inspect {
+                base,
+                item,
+                expires,
+                qty,
+            } => self.inspect(
+                *base,
+                Lot {
+                    item: *item,
+                    expires: *expires,
+                    qty: *qty,
+                },
+            )?,
+            Command::Director { seed, count } => self.direct(*seed, *count)?,
+            Command::Service { vehicle, mode } => self.service(*vehicle, *mode)?,
+            Command::Duty { person, available } => {
+                ensure(self.people.get(*person).is_some(), "crew")?;
+                ensure(!self.in_use(*person), "busy")?;
+                self.duty[*person].available = *available;
+            }
+            Command::Relief { vehicle, person } => self.relief(*vehicle, *person)?,
+            Command::Relay { first, second } => self.relay(first, second)?,
             Command::Speed { rate } => {
                 ensure([0, 1, 60, 300, 900].contains(rate), "speed")?;
                 self.rate = *rate;
             }
             Command::Next => {
                 let next = self
-                    .trips
-                    .iter()
-                    .flat_map(|t| [t.arrive, t.back])
-                    .filter(|&t| t > self.elapsed)
-                    .min()
+                    .milestone()
                     .unwrap_or((self.elapsed / DAY + 1) * DAY + 8 * 3600);
                 self.advance(next);
                 self.rate = 0;
             }
             Command::Dispatch { order } => {
                 let trip = self.quote(order)?;
-                let origin = &mut self.bases[order.from];
-                for pick in &trip.lots {
-                    let lot = origin
-                        .lots
-                        .iter_mut()
-                        .find(|b| pick.item == b.item && pick.expires == b.expires)
-                        .ok_or("stock")?;
-                    lot.qty -= pick.qty;
-                }
-                origin.lots.retain(|l| l.qty > 0);
-                self.spent += trip.cost;
-                self.trips.push(trip);
+                self.launch_trip(trip);
             }
             Command::Delay { trip, minutes } => {
                 let t = self.trips.get_mut(*trip).ok_or("trip")?;
@@ -714,11 +875,7 @@ impl Live {
                     "trip",
                 )?;
                 let amount = u64::from(*minutes) * 60;
-                t.hold = t.hold.max(self.elapsed) + amount;
-                t.depart += amount;
-                t.arrive += amount;
-                t.back += amount;
-                t.delay += amount;
+                t.stop(self.elapsed, amount);
             }
             Command::Access {
                 base,
@@ -730,6 +887,7 @@ impl Live {
                 b.blocked = *blocked;
                 b.strip = *strip;
                 b.dock = *dock;
+                self.access_changed(*base);
             }
             Command::AddBase {
                 name,
@@ -830,6 +988,8 @@ impl Live {
                 self.people.push(person.clone());
             }
         }
+        self.prepare();
+        self.next_event = self.milestone();
         self.revision += 1;
         Ok(())
     }

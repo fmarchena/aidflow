@@ -10,7 +10,11 @@ Open **Strategy** to manage three supply hubs and three communities in the Panam
 
 Each session has a dedicated strategy inventory. The API tracks shifts, cargo, vehicle availability, delays, arrivals and returns. The clock can run at 1×, 60×, 300× or 900×. Pause to stop it while away. The classic exercise remains available under **Operations**. Read the [walkthrough](docs/estrategia.md) and [ten case studies](docs/aprendizajes.md) in Spanish.
 
-Strategy includes 506 directed road paths in Panama and Costa Rica. Vehicle positions are simulated. **The code is MIT licensed.** Road data in `web/src/roads.json` and `api/src/distances.json` is derived from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and distributed under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). See [coverage and regeneration](docs/rutas.md).
+In **Emergencies**, schedule a bridge closure 15 minutes into the trip. Choose **Relay** for a second leg from Santiago to Chitré. The first truck can take a detour and the second departs only after the first shipment arrives and passes its checks. Use **Planner** to compare alternatives or start a seeded series of surprise events. Forecasts never dispatch vehicles.
+
+Simulate shelter and hospital capacity, ambulance admissions, refrigerated stock, generator fuel, crew rest, inspections, limited loading bays and partial receipts. Invite coordinators or observers to an exercise. Pending changes after a connection loss require server validation. The shared exercise expires after 24 hours. For reproducible drills see [incidents](docs/simulacros.md), [care and power](docs/centros.md), [cooperation](docs/coordinacion.md) and [outcomes](docs/resultados.md).
+
+Strategy includes 506 directed road paths in Panama and Costa Rica, with alternate segments on 479 of them. Vehicle positions are simulated. **The code is MIT licensed.** Road data in `web/src/roads.json`, `api/src/distances.json` and `api/src/detours.json` is derived from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and distributed under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). See [coverage and regeneration](docs/rutas.md).
 
 ## From Panama to Latin America
 
@@ -80,11 +84,13 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 node tests/flow.mjs
+node tests/dynamic.mjs
+node tests/cooperation.mjs
 cd ../web
 npm run build
 ```
 
-The Node test runs against the local server. Set API to the full API prefix to test a deployed instance. The test creates temporary sessions. It checks missing and invalid tokens, simultaneous dispatches, retries, input validation, completed receipts, session isolation, previews, custom catalogs, shared fleet constraints, expiry, write-offs, service assignments shift renewal, purchasing, dispatch, losses and returns.
+The Node tests run against the local server. Set API to the full API prefix to test a deployed instance. The test creates temporary sessions. It checks missing and invalid tokens, simultaneous dispatches, retries, input validation, completed receipts, session isolation, previews, custom catalogs, shared fleet constraints, expiry, write-offs, service assignments shift renewal, purchasing, dispatch, losses and returns.
 
 ## Architecture and limits
 

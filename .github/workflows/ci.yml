@@ -48,3 +48,5 @@ jobs:
           trap 'kill "$server" || true' EXIT
           curl --retry 12 --retry-delay 1 --retry-connrefused --fail http://127.0.0.1:8000/api/aidflow/ready
           API=http://127.0.0.1:8000/api/aidflow node tests/flow.mjs
+          API=http://127.0.0.1:8000/api/aidflow node tests/dynamic.mjs
+          API=http://127.0.0.1:8000/api/aidflow node tests/cooperation.mjs

@@ -5,6 +5,7 @@ import type { Live } from "./live";
 import { display, pct, type T } from "./scenario";
 import { duration, iso, progress } from "./liveClock";
 import { usd } from "./transport";
+import Outcomes from "./Outcomes.vue";
 
 const props = defineProps<{ s: Live; t: T; time: number }>();
 const today = computed(() => iso(props.s.date, props.time));
@@ -14,10 +15,7 @@ const km = computed(() =>
 const balance = computed(() => {
   const { s, t } = props;
   const rows = s.items.map((item) => ({
-    name:
-      item.name === "Botiquines"
-        ? t(item.name, "First aid kits")
-        : display(item.name, t),
+    name: display(item.name, t),
     unit: display(item.unit, t),
     need: 0,
     delivered: 0,
@@ -29,13 +27,31 @@ const balance = computed(() => {
   let requested = 0,
     reached = 0,
     pending = 0;
-  for (const base of s.bases) {
+  const details = s.bases.map((base) =>
+    rows.map(({ name, unit }) => ({
+      base: base.name,
+      name,
+      unit,
+      onShelf: 0,
+      expiredTrip: 0,
+      outage: 0,
+      rejected: 0,
+    })),
+  );
+  for (const [id, base] of s.bases.entries()) {
     if (base.kind === "hub") {
       for (const lot of base.lots) {
         const column =
           lot.expires && lot.expires < today.value ? "expired" : "stock";
         rows[lot.item][column] += lot.qty;
+        if (column === "expired") details[id][lot.item].onShelf += lot.qty;
       }
+      // Older boards do not yet have per-hub write-offs.
+      rows.forEach((row, i) => {
+        const loss = s.care?.centers?.[id]?.loss?.[i] ?? 0;
+        row.lost += loss;
+        details[id][i].outage = loss;
+      });
     } else {
       if (base.aid || base.need.some((n) => n > 0)) requested++;
       if (base.treated || base.served.some((n) => n > 0)) reached++;
@@ -66,11 +82,26 @@ const balance = computed(() => {
       if (transfer) inbound.add(to);
     } else {
       rows[item].lost += trip.lost;
+      if (trip.lost > 0) {
+        // Classify each lost unit once, even if an expired lot also met a blackout.
+        const arrival = iso(s.date, trip.arrive);
+        const expired = trip.lots.reduce(
+          (n, l) => n + (l.expires && l.expires < arrival ? l.qty : 0),
+          0,
+        );
+        const heatLoss =
+          s.items[item].cold && transfer ? Math.max(0, trip.lost - expired) : 0;
+        details[to][item].rejected += heatLoss;
+        details[to][item].expiredTrip += trip.lost - heatLoss;
+      }
       if (!transfer && qty > trip.lost) first = Math.min(first, trip.arrive);
     }
   }
   return {
     rows,
+    losses: details
+      .flat()
+      .filter((d) => d.onShelf || d.expiredTrip || d.outage || d.rejected),
     requested,
     reached,
     pending,
@@ -180,6 +211,44 @@ const columns = computed(() => {
           </tr>
         </tbody>
       </table>
+      <section v-if="balance.losses.length" class="loss-details">
+        <h3>
+          {{
+            t(
+              "Caducidad y cadena de frío por destino",
+              "Expiry and cold chain by destination",
+            )
+          }}
+        </h3>
+        <div v-for="(d, i) in balance.losses" :key="i" class="loss-line">
+          <b>{{ d.base }} · {{ d.name }} ({{ d.unit }})</b>
+          <span v-if="d.onShelf"
+            >{{ t("Vencido en almacén", "Expired in storage") }}
+            <b>{{ d.onShelf }}</b></span
+          >
+          <span v-if="d.expiredTrip"
+            >{{ t("Vencido en ruta", "Expired in transit") }}
+            <b>{{ d.expiredTrip }}</b></span
+          >
+          <span v-if="d.outage"
+            >{{ t("Corte en almacén", "Storage outage") }}
+            <b>{{ d.outage }}</b></span
+          >
+          <span v-if="d.rejected"
+            >{{ t("Sin frío al llegar", "No cooling on arrival") }}
+            <b>{{ d.rejected }}</b></span
+          >
+        </div>
+        <p>
+          {{
+            t(
+              "Vencido incluye las unidades caducadas que siguen en el almacén. Pérdidas suma las bajas por corte eléctrico y la carga perdida al llegar. Cada unidad figura en una sola categoría.",
+              "Expired counts out-of-date units still in storage. Lost includes outage write-offs and cargo lost at arrival. Each unit counts once.",
+            )
+          }}
+        </p>
+      </section>
+      <Outcomes :s="s" :t="t" :time="time" />
       <p>
         {{
           t(
@@ -293,6 +362,38 @@ thead {
 .loss {
   color: #ac372c;
   font-weight: 700;
+}
+.loss-details {
+  margin: 14px 0;
+  padding: 12px 14px;
+  background: #fff6ea;
+  color: #734021;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.loss-details h3 {
+  font-size: 13px;
+  margin: 0 0 5px;
+}
+.loss-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 18px;
+  padding: 7px 0;
+}
+.loss-line + .loss-line {
+  border-top: 1px solid #eedeca;
+}
+.loss-line b:first-child {
+  min-width: 0;
+}
+.loss-line span b {
+  margin-left: 4px;
+}
+@media (max-width: 740px) {
+  .loss-line > b {
+    width: 100%;
+  }
 }
 p {
   line-height: 1.5;

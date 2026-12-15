@@ -1,3 +1,68 @@
+import type { CareState, CareAction } from "./care";
+export type Hazard = {
+  kind: "flood" | "hurricane" | "quake" | "wildfire" | "bridge";
+  base: number;
+  start: number;
+  end: number;
+  severity: number;
+  stage: number;
+  via: number | null;
+};
+export type Bulletin = {
+  at: number;
+  code: string;
+  base: number;
+  trip: number | null;
+  minutes: number;
+  km: number;
+};
+export type Motion = {
+  blocked: boolean;
+  legs: { start: number; end: number; from: number; to: number }[];
+  detour: boolean;
+  reverse: boolean;
+  fuel: number;
+  rest: number;
+  relief: number | null;
+  due: number;
+  handoff: number | null;
+  breakdown: boolean;
+};
+export type Machine = {
+  fuel: number;
+  capacity: number;
+  burn: number;
+  odometer: number;
+  due: number;
+  ready: number;
+  relief: number | null;
+};
+export type Duty = { until: number; available: boolean };
+export type Proposal = {
+  adverse_eta: number;
+  adverse_lost: number;
+  order: Mission;
+  eta: number;
+  cost: number;
+  km: number;
+  fuel: number;
+  delay: number;
+  lost: number;
+  risk: number;
+  via: number | null;
+  score: number;
+};
+export type Advice = {
+  options: Proposal[];
+  evaluated: number;
+  reasons: string[];
+};
+export type Link = {
+  first: number;
+  second: Mission;
+  outcome: string;
+  trip: number | null;
+};
 export type Kind =
   | "truck"
   | "car"
@@ -9,6 +74,7 @@ export type Kind =
 export type Skill = "driver" | "pilot" | "captain" | "responder";
 export type Lot = { item: number; qty: number; expires: string | null };
 export type Base = {
+  bay?: { minutes: number; slots: number; held: Lot[] };
   name: string;
   place: number;
   kind: "hub" | "site";
@@ -48,6 +114,9 @@ export type Mission = {
   qty: number;
 };
 export type Trip = {
+  queue?: number;
+  receipt?: number | null;
+  motion: Motion;
   order: Mission;
   km: number;
   return_km: number;
@@ -65,6 +134,14 @@ export type Trip = {
   lost: number;
 };
 export type Live = {
+  director?: { next: number; remaining: number; seed: number } | null;
+  care: CareState;
+  hazards: Hazard[];
+  bulletins: Bulletin[];
+  next_event: number | null;
+  machines: Machine[];
+  duty: Duty[];
+  links: Link[];
   revision: number;
   epoch: number;
   elapsed: number;
@@ -82,6 +159,36 @@ export type Live = {
 export type Editor =
   "add_base" | "donate" | "join" | "fleet" | "access" | "need";
 export type Command =
+  | { type: "bay"; base: number; minutes: number; slots: number }
+  | {
+      type: "inspect";
+      base: number;
+      item: number;
+      expires: string | null;
+      qty: number;
+    }
+  | { type: "director"; seed: number; count: number }
+  | {
+      type: "hazard";
+      kind: Hazard["kind"];
+      base: number;
+      severity: number;
+      after: number;
+      hours: number;
+      via: number | null;
+    }
+  | { type: "care"; action: CareAction }
+  | { type: "receipt"; trip: number; received: number }
+  | { type: "duty"; person: number; available: boolean }
+  | { type: "relief"; vehicle: number; person: number | null }
+  | {
+      type: "service";
+      vehicle: number;
+      mode: "refuel" | "maintenance" | "breakdown";
+    }
+  | { type: "relay"; first: Mission; second: Mission }
+  | { type: "advance"; minutes: number }
+  | { type: "exercise"; base: number; after: number }
   | {
       type: "add_base";
       name: string;

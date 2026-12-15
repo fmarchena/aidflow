@@ -15,6 +15,12 @@ Por ejemplo, las rutas calculadas desde Ciudad de Panamá hasta David y Santiago
 
 Para La Palma, Jaqué, Bocas del Toro y El Porvenir faltan conexiones viales con el resto de la red en este cálculo. El buscador de carreteras también devuelve un resultado vacío para cualquier par fuera de cobertura. Las conexiones esquemáticas, incluidas las marítimas y aéreas, sirven para visualizar supuestos del ejercicio.
 
+## Desvíos durante la simulación
+
+Para **479 de los 506 sentidos** se encontró una alternativa local de entre 1 y 75 km adicionales. Se prueban varios puntos de corte en el trazado, se excluyen aristas que pasan por la zona del incidente y se busca una reconexión en la red dirigida. Se conserva una geometría alternativa por sentido. Los campos `fork`, `cut` y `join` indican el inicio del ramal, el cierre simulado y la reincorporación en diezmilésimas del recorrido. El kilometraje se calcula antes de simplificar la línea.
+
+El modelo usa un corte hipotético por sentido de marcha. El marcador es ilustrativo y no identifica un puente real. Los trayectos de regreso se vuelven a evaluar en su propia red. Un recorrido sin ramal disponible puede requerir espera. La posición del vehículo y el tiempo de recorrido son simulados. El cálculo no prueba la transitabilidad física ni las condiciones de tráfico.
+
 ## Método y precisión
 
 1. El generador conecta las referencias de localidades de `api/src/places.json` al nodo de vía para automóviles más cercano dentro de su entorno, hasta 3 km. Para las 23 localidades conectadas el mayor ajuste fue de 803 metros, redondeando hacia arriba.
@@ -25,7 +31,7 @@ Para La Palma, Jaqué, Bocas del Toro y El Porvenir faltan conexiones viales con
 
 ## Fuentes y licencia
 
-Los datos de carretera de `web/src/roads.json` y `api/src/distances.json` se publican bajo la [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/) con atribución a [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Pueden descargarse desde el repositorio junto con el código del generador. La licencia MIT del código se aplica por separado. El fondo cartográfico y el catálogo de localidades usan [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/).
+Los datos de carretera de `web/src/roads.json`, `api/src/distances.json` y `api/src/detours.json` se publican bajo la [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/) con atribución a [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Pueden descargarse desde el repositorio junto con el código del generador. La licencia MIT del código se aplica por separado. El fondo cartográfico y el catálogo de localidades usan [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/).
 
 Los extractos de [Panamá](https://download.geofabrik.de/central-america/panama.html) y [Costa Rica](https://download.geofabrik.de/central-america/costa-rica.html) proceden de Geofabrik. Esta versión usa los archivos del 13 de diciembre de 2026.
 
@@ -44,6 +50,7 @@ Ejecuta desde el proyecto con Python 3.12 y un entorno virtual independiente.
 python3.12 -m venv /ruta/al/entorno
 /ruta/al/entorno/bin/python -m pip install osmium==4.4.0
 /ruta/al/entorno/bin/python tools/build_roads.py /ruta/a/los/extractos
+/ruta/al/entorno/bin/python tools/build_detours.py /ruta/a/los/extractos
 ```
 
 Revisa los cambios de cobertura y los ejemplos antes de volver a compilar la API y la interfaz. Ambos componentes deben compartir la misma versión de la base vial.
