@@ -71,18 +71,62 @@ input:focus-visible {
   outline: 3px solid #2280bb;
   outline-offset: 2px;
 }
-svg:not(.terrain) {
+svg.lucide {
   width: 18px;
   height: 18px;
-  stroke-width: 1.9;
+  stroke-width: 1.95;
   flex-shrink: 0;
+  vertical-align: middle;
+  pointer-events: none;
+}
+.cold-chain {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  vertical-align: middle;
+  color: #185f87;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cold-chain svg.lucide {
+  width: 16px;
+  height: 16px;
+  color: currentColor;
+}
+button:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline-offset: -2px;
+}
+summary:focus-visible {
+  outline: 3px solid #2280bb;
+  border-radius: 6px;
+}
+.primary:focus-visible,
+button[aria-pressed="true"]:focus-visible {
+  outline: 3px solid #145db3;
+  outline-offset: 1px;
+  box-shadow: inset 0 0 0 2px white;
+}
+button:enabled:active {
+  filter: brightness(0.96);
+}
+::selection {
+  background: #bfe8da;
+  color: #0b3533;
+}
+input {
+  caret-color: var(--teal);
+}
+input::placeholder {
+  color: #576f78;
 }
 h1,
 h2,
 .brand,
 .metric strong {
   font-family: Manrope, sans-serif;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.035em;
 }
 h1 {
   font-size: clamp(28px, 2.35vw, 36px);
@@ -141,7 +185,7 @@ footer span,
 .brand {
   font-size: 25px;
   font-weight: 800;
-  letter-spacing: -0.065em;
+  letter-spacing: -0.04em;
   gap: 7px;
   color: #0b3533;
 }
@@ -209,13 +253,11 @@ footer {
   gap: 14px;
 }
 .eyebrow {
-  font-size: 11px;
-  letter-spacing: 0.105em;
-  font-weight: 750;
+  font-size: 12px;
+  font-weight: 600;
   color: #11705c;
   gap: 6px;
-  margin-bottom: 7px;
-  text-transform: uppercase;
+  margin: 5px 0 0;
 }
 .eyebrow svg,
 .text svg {
@@ -787,9 +829,18 @@ input {
   }
   .metric {
     padding: 0 12px;
+    gap: 7px;
   }
   .metric .tile {
-    display: none;
+    width: 19px;
+    height: 19px;
+  }
+  .metric:nth-child(n) .tile {
+    background: transparent;
+  }
+  .metric .tile svg {
+    width: 19px;
+    height: 19px;
   }
   .metric small {
     font-size: 12px;
@@ -887,12 +938,7 @@ input {
   .metric {
     padding: 0 10px;
   }
-  .metric .tile {
-    display: grid;
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
-  }
+
   .tile svg {
     width: 18px;
     height: 18px;
@@ -958,7 +1004,9 @@ input {
     font-size: 11px;
   }
   .entry .tile {
-    display: none;
+    width: 18px;
+    height: 18px;
+    background: transparent;
   }
   .history {
     padding: 0 14px;
@@ -988,20 +1036,32 @@ input {
   }
 }
 @media (max-width: 365px) {
-  .switcher button svg,
-  .map h2 svg,
-  .metric .tile,
-  .zoom {
-    display: none;
+  .switcher button {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .switcher svg.lucide {
+    width: 15px;
+    height: 15px;
   }
   .switcher button {
     font-size: 11px;
   }
-  .buttons button svg:first-child {
-    display: none;
+  .buttons button {
+    gap: 4px;
   }
-  .metric .tile {
-    display: none;
+  .buttons button svg:first-child {
+    width: 16px;
+    height: 16px;
+  }
+  .metric {
+    padding: 0 7px;
+    gap: 5px;
+  }
+  .metric .tile,
+  .metric .tile svg {
+    width: 16px;
+    height: 16px;
   }
   .legend {
     font-size: 9px;
@@ -1210,9 +1270,6 @@ form h2 {
   }
 }
 @media (max-width: 620px) {
-  nav button svg {
-    display: none;
-  }
   .resources {
     flex-wrap: wrap;
   }
@@ -1263,9 +1320,6 @@ form h2 {
   }
   nav button {
     font-size: 13px;
-  }
-  nav button svg {
-    display: none;
   }
 }
 @media (max-width: 760px) {

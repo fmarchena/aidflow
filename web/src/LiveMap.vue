@@ -1,20 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
-  Ambulance,
   Navigation,
   ChevronRight,
   GitFork,
-  Car,
   Globe2,
-  Helicopter,
+  MapPinned,
   House,
   LocateFixed,
-  Plane,
-  PlaneTakeoff,
   ScanLine,
-  Ship,
-  Truck,
   Warehouse,
   ZoomIn,
   ZoomOut,
@@ -23,6 +17,7 @@ import { hazardsByKind, stages, nextPhase } from "./Incidents.vue";
 import type { Hazard } from "./live";
 import { closureFraction } from "./motion";
 import atlas from "./atlas.json";
+import { vehicleIcon } from "./fleetIcons";
 import { cities } from "./transport";
 import type { T } from "./scenario";
 import { roadPath, roadCredit, roadLicense } from "./paths";
@@ -52,15 +47,6 @@ const props = defineProps<{
   time?: number;
 }>();
 const emit = defineEmits<{ select: [index: number]; focus: [id: number] }>();
-const icons = {
-  truck: Truck,
-  car: Car,
-  plane: Plane,
-  small_plane: PlaneTakeoff,
-  helicopter: Helicopter,
-  boat: Ship,
-  ambulance: Ambulance,
-};
 const clamp = (n: number, min: number, max: number) =>
   Math.min(max, Math.max(min, n));
 const rad = Math.PI / 180;
@@ -488,11 +474,11 @@ const vehicles = computed(() => {
     .filter((l) => l.route.active && inFrame(l.raw))
     .reverse()
     .map((l) => {
-      const anchor = badge(l.raw, occupied, compact.value ? 26 : 30);
+      const anchor = badge(l.raw, occupied, compact.value ? 29 : 30);
       return {
         ...l,
         anchor,
-        icon: icons[l.route.kind as keyof typeof icons] ?? Truck,
+        icon: vehicleIcon(l.route.kind),
       };
     });
 });
@@ -616,9 +602,15 @@ function keyboard(event: KeyboardEvent) {
       @pointercancel="drag = undefined"
       @lostpointercapture="drag = undefined"
     >
-      <div class="live-tools layers">
+      <div
+        class="live-tools layers"
+        role="group"
+        :aria-label="t('Vista del mapa', 'Map view')"
+      >
         <button type="button" :aria-pressed="view === 'local'" @click="reset()">
-          {{ panama ? t("Panamá", "Panama") : t("Red", "Network") }}
+          <MapPinned />{{
+            panama ? t("Panamá", "Panama") : t("Red", "Network")
+          }}
         </button>
         <button
           type="button"
@@ -832,7 +824,11 @@ function keyboard(event: KeyboardEvent) {
       >
         <component :is="v.icon" />
       </button>
-      <div class="live-tools controls">
+      <div
+        class="live-tools controls"
+        role="group"
+        :aria-label="t('Escala y centro', 'Zoom and center')"
+      >
         <button
           type="button"
           :aria-label="t('Acercar', 'Zoom in')"
@@ -977,7 +973,7 @@ function keyboard(event: KeyboardEvent) {
 }
 .live-tools button {
   border-radius: 8px;
-  min-height: 32px;
+  min-height: 36px;
   gap: 5px;
 }
 .live-tools button:hover:not(:disabled) {
@@ -1089,6 +1085,14 @@ function keyboard(event: KeyboardEvent) {
   letter-spacing: -0.2px;
   white-space: nowrap;
 }
+.location:focus-visible,
+.unit:focus-visible,
+.city-label:focus-visible,
+.risk-pin:focus-visible {
+  outline: 3px solid #104a99;
+  outline-offset: 2px;
+  z-index: 6;
+}
 .city-label span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1171,8 +1175,8 @@ function keyboard(event: KeyboardEvent) {
     height: 27px;
   }
   .unit {
-    width: 26px;
-    height: 26px;
+    width: 29px;
+    height: 29px;
   }
   .location svg,
   .unit svg {
@@ -1194,11 +1198,17 @@ function keyboard(event: KeyboardEvent) {
   }
 }
 @container (max-width:315px) {
+  .layers {
+    max-width: calc(100% - 14px);
+    gap: 1px;
+  }
   .layers svg {
-    display: none;
+    width: 14px;
+    height: 14px;
   }
   .layers button {
-    padding: 0 6px;
+    padding: 0 4px;
+    gap: 3px;
   }
 }
 .risk-pin {
@@ -1284,8 +1294,8 @@ function keyboard(event: KeyboardEvent) {
 }
 @container (max-width:540px) {
   .risk-pin {
-    width: 23px;
-    height: 23px;
+    width: 25px;
+    height: 25px;
     border-radius: 7px;
   }
   .risk-pin svg {

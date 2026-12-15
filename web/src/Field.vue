@@ -1,10 +1,20 @@
 <script setup lang="ts">
+import { view } from "./lazy";
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import {
   MapPin,
   Boxes,
   Truck,
-  Route,
+  LocateFixed,
+  Check,
+  House,
+  MapPinPlus,
+  MapPinned,
+  Snowflake,
+  UserRound,
+  UserRoundPlus,
+  UserRoundMinus,
+  Warehouse,
   UsersRound,
   History,
   Archive,
@@ -12,15 +22,17 @@ import {
   Plus,
   LockKeyhole,
 } from "lucide-vue-next";
+import { vehicleIcon } from "./fleetIcons";
 import { useAuth, roleName } from "./auth";
 import { ApiError } from "./api";
 import type { T } from "./scenario";
 import type { Detail, Operation } from "./field";
-import Tracking from "./Tracking.vue";
+const Tracking = view(() => import("./Tracking.vue"));
+const RoadReports = view(() => import("./RoadReports.vue"));
 import Signals from "./Signals.vue";
-import Shipments from "./Shipments.vue";
-import Supplies from "./Supplies.vue";
-import LiveMap from "./LiveMap.vue";
+const Shipments = view(() => import("./Shipments.vue"));
+const Supplies = view(() => import("./Supplies.vue"));
+const LiveMap = view(() => import("./LiveMap.vue"));
 import CityPicker from "./CityPicker.vue";
 import { originPA, cities, countries } from "./transport";
 const { t } = defineProps<{ t: T }>();
@@ -69,7 +81,7 @@ const tabs = computed(() =>
     {
       id: "gps",
       name: "GPS",
-      icon: Route,
+      icon: LocateFixed,
       hide:
         !detail.value?.enabled ||
         ["warehouse", "observer", "auditor"].includes(role.value),
@@ -335,7 +347,7 @@ onUnmounted(() => {
           :aria-label="t('Actualizar operaciones', 'Refresh operations')"
           @click="sync()"
         >
-          <RefreshCw />
+          <RefreshCw :class="{ spin: waiting }" />
         </button>
         <button
           class="primary"
@@ -362,7 +374,7 @@ onUnmounted(() => {
       class="panel block create"
       @submit.prevent="create"
     >
-      <h2>{{ t("Crear operación", "Create operation") }}</h2>
+      <h2><MapPinned />{{ t("Crear operación", "Create operation") }}</h2>
       <p>
         {{
           t(
@@ -389,8 +401,7 @@ onUnmounted(() => {
       v-if="!detail && !ops.length && !waiting && !manages"
       class="panel block"
     >
-      <LockKeyhole />
-      <h2>{{ t("Sin asignaciones", "No assignments") }}</h2>
+      <h2><LockKeyhole />{{ t("Sin asignaciones", "No assignments") }}</h2>
       <p>
         {{
           t(
@@ -435,7 +446,11 @@ onUnmounted(() => {
           }}
         </div>
       </div>
-      <div class="sectionlist">
+      <div
+        class="sectionlist"
+        role="navigation"
+        :aria-label="t('Operación de campo', 'Field operation')"
+      >
         <button
           v-for="tab of tabs"
           :key="tab.id"
@@ -451,9 +466,23 @@ onUnmounted(() => {
       </div>
       <template v-if="page === 'points'">
         <Signals :t="t" :places="points" />
+        <RoadReports
+          v-if="
+            detail.enabled &&
+            points.length &&
+            !['warehouse', 'observer', 'auditor'].includes(role)
+          "
+          :op="detail.id"
+          :places="points"
+          :t="t"
+        />
         <div class="field-columns">
           <article class="panel block">
-            <h2>{{ t("Red de distribución", "Distribution network") }}</h2>
+            <h2>
+              <MapPinned />{{
+                t("Red de distribución", "Distribution network")
+              }}
+            </h2>
             <p v-if="!bases.length">
               {{
                 t(
@@ -486,6 +515,10 @@ onUnmounted(() => {
                 :aria-pressed="selected === i"
                 @click="selected = i"
               >
+                <component
+                  :is="n.hub ? Warehouse : House"
+                  class="entry-symbol"
+                />
                 <span
                   ><b>{{ n.name }}</b
                   ><small
@@ -497,7 +530,7 @@ onUnmounted(() => {
             </template>
           </article>
           <form class="panel block" v-if="managesOpen" @submit.prevent="point">
-            <h2>{{ t("Añadir punto", "Add location") }}</h2>
+            <h2><MapPinPlus />{{ t("Añadir punto", "Add location") }}</h2>
             <label
               >{{ t("Tipo de punto", "Location type")
               }}<select name="hub" v-model="hub">
@@ -523,7 +556,7 @@ onUnmounted(() => {
               :label="t('Localidad', 'Locality')"
             />
             <button class="primary" :disabled="!pointName || busy">
-              {{ t("Guardar punto", "Save location") }}
+              <Check />{{ t("Guardar punto", "Save location") }}
             </button>
           </form>
         </div>
@@ -537,7 +570,7 @@ onUnmounted(() => {
       />
       <div v-if="page === 'fleet'" class="field-columns equal">
         <article class="panel block">
-          <h2>{{ t("Equipo asignado", "Assigned team") }}</h2>
+          <h2><UsersRound />{{ t("Equipo asignado", "Assigned team") }}</h2>
           <p v-if="managesOpen">
             {{
               t(
@@ -566,10 +599,11 @@ onUnmounted(() => {
                 </option>
               </select></label
             ><button class="primary" :disabled="busy || !teamId">
-              {{ t("Asignar", "Assign") }}
+              <UserRoundPlus />{{ t("Asignar", "Assign") }}
             </button>
           </form>
           <div class="entry7" v-for="u of detail.crew" :key="u.id">
+            <UserRound class="entry-symbol" />
             <span
               ><b>{{ u.username }}</b
               ><small
@@ -577,24 +611,30 @@ onUnmounted(() => {
                 {{
                   !u.active
                     ? t("· Inactiva", "· Inactive")
-                    : u.ready === false
-                      ? t("· Activación pendiente", "· Pending activation")
-                      : ""
+                    : u.approved === false
+                      ? t("· Activación pendiente", "· Pending approval")
+                      : u.ready === false
+                        ? t(
+                            "· Debe cambiar la contraseña",
+                            "· Password change required",
+                          )
+                        : ""
                 }}</small
               ></span
             >
             <button
               class="text"
               v-if="managesOpen && u.id !== user?.id && u.role !== 'admin'"
+              :aria-label="t('Quitar a ', 'Remove ') + u.username"
               @click="change({ type: 'member', id: u.id, add: false })"
               :disabled="busy"
             >
-              {{ t("Quitar", "Remove") }}
+              <UserRoundMinus />{{ t("Quitar", "Remove") }}
             </button>
           </div>
         </article>
         <article class="panel block">
-          <h2>{{ t("Flota", "Fleet") }}</h2>
+          <h2><Truck />{{ t("Flota", "Fleet") }}</h2>
           <form
             v-if="detail.enabled && (manages || role === 'dispatcher')"
             @submit.prevent="vehicle"
@@ -627,19 +667,25 @@ onUnmounted(() => {
                 name="capacity"
             /></label>
             <label class="ice"
-              ><input type="checkbox" v-model="cold" />{{
+              ><input type="checkbox" v-model="cold" /><Snowflake />{{
                 t("Refrigeración", "Refrigerated")
               }}</label
             >
             <button class="primary" :disabled="busy || !vehicleName">
-              {{ t("Añadir vehículo", "Add vehicle") }}
+              <component :is="vehicleIcon(kind)" />{{
+                t("Añadir vehículo", "Add vehicle")
+              }}
             </button>
           </form>
           <div class="entry7" v-for="v of board.vehicles" :key="v.id">
+            <component :is="vehicleIcon(v.kind)" class="entry-symbol" />
             <span
               ><b>{{ v.name }}</b
               ><small
-                >{{ fleet[v.kind] }} {{ v.cold ? "· ❄" : "" }}</small
+                >{{ fleet[v.kind] }}
+                <span v-if="v.cold" class="cold-chain"
+                  ><Snowflake />{{ t("Refrigeración", "Refrigerated") }}</span
+                ></small
               ></span
             >{{ v.capacity }} kg
           </div>
@@ -662,7 +708,7 @@ onUnmounted(() => {
       </div>
       <article class="panel block" v-if="page === 'changes'">
         <div class="pick">
-          <h2>{{ t("Últimos 100 cambios", "Last 100 changes") }}</h2>
+          <h2><History />{{ t("Últimos 100 cambios", "Last 100 changes") }}</h2>
           <button
             class="secondary"
             v-if="managesOpen"
@@ -735,6 +781,10 @@ onUnmounted(() => {
 }
 .field .pick {
   align-items: end;
+  padding: 0;
+}
+.field .stack {
+  padding: 0;
 }
 .field .opbar,
 .field .entry7,
@@ -819,7 +869,7 @@ onUnmounted(() => {
   padding-bottom: 10px;
 }
 .field .sectionlist button {
-  min-height: 40px;
+  min-height: 44px;
   padding: 10px 13px;
   border-radius: 10px;
   color: var(--muted);
@@ -848,6 +898,23 @@ onUnmounted(() => {
 .field .entry7 span {
   min-width: 0;
 }
+.field .entry7:has(> .entry-symbol) {
+  flex-wrap: nowrap;
+}
+.field .entry-symbol {
+  color: var(--dark);
+  width: 21px;
+  height: 21px;
+}
+.field .entry-symbol + span {
+  flex: 1;
+}
+.field .entry7 .text {
+  min-height: 36px;
+}
+.field .sectionlist button[aria-pressed="true"] {
+  font-weight: 750;
+}
 @media (max-width: 800px) {
   .field .field-columns,
   .field .field-columns.equal {
@@ -857,14 +924,35 @@ onUnmounted(() => {
     width: 100%;
   }
   .field .sectionlist button {
-    padding: 9px;
+    padding: 8px 5px;
     font-size: 12px;
+    flex: 1 0 29%;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .field .sectionlist svg {
+    height: 19px;
+    width: 19px;
   }
   .field .ribbon {
     padding: 14px;
   }
   .field .block {
     padding: 14px;
+  }
+}
+@media (max-width: 410px) {
+  .field .sectionlist button {
+    padding-inline: 2px;
+    font-size: 11px;
+  }
+  .field .opbar .pick > select {
+    flex-basis: 125px;
+  }
+  .field .pick .primary,
+  .field .pick .secondary {
+    padding-inline: 10px;
+    gap: 5px;
   }
 }
 </style>

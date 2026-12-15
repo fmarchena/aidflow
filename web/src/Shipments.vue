@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   ArrowRight,
+  Navigation,
+  Undo2,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   PackageCheck,
@@ -9,6 +12,7 @@ import {
   Snowflake,
   Truck,
 } from "lucide-vue-next";
+import { vehicleIcon } from "./fleetIcons";
 import { roleName, useAuth } from "./auth";
 import { panamaToday, type Delivery, type Detail, type Lot } from "./field";
 import type { T } from "./scenario";
@@ -246,6 +250,9 @@ const orders = computed(() =>
 const current = computed(
   () => orders.value.find((d) => d.id === selected.value) ?? orders.value[0],
 );
+const currentVehicle = computed(() =>
+  board.value.vehicles.find((v) => v.id === current.value?.vehicle),
+);
 const maxReceipt = computed(
   () =>
     current.value?.manifest.reduce(
@@ -457,7 +464,12 @@ function confirmReceipt() {
       >
       <div class="duo">
         <label
-          >{{ t("Vehículo libre", "Available vehicle")
+          ><component
+            v-if="chosenVehicle"
+            class="ship-vehicle"
+            :is="vehicleIcon(chosenVehicle.kind)"
+          />
+          {{ t("Vehículo libre", "Available vehicle")
           }}<select
             name="vehicle"
             v-model="vehicle"
@@ -471,7 +483,8 @@ function confirmReceipt() {
               :value="v.id"
               :disabled="chosenProduct?.cold && !v.cold"
             >
-              {{ v.name }} · {{ v.capacity }} kg {{ v.cold ? "❄" : "" }}
+              {{ v.name }} · {{ v.capacity }} kg
+              {{ v.cold ? t("· Refrigerado", "· Refrigerated") : "" }}
             </option>
           </select></label
         >
@@ -594,7 +607,12 @@ function confirmReceipt() {
           >
           <h3>{{ nodeName(current.from) }} → {{ nodeName(current.to) }}</h3>
           <p>
-            {{ board.vehicles.find((v) => v.id === current?.vehicle)?.name }} ·
+            <component
+              v-if="currentVehicle"
+              class="ship-vehicle"
+              :is="vehicleIcon(currentVehicle.kind)"
+            />
+            {{ currentVehicle?.name }} ·
             {{ responsible(current.operator) }}
           </p>
           <strong
@@ -662,7 +680,7 @@ function confirmReceipt() {
               :disabled="locked || maxReceipt < current.qty"
               @click="move('en_route')"
             >
-              {{ t("Confirmar salida", "Confirm departure") }}
+              <Navigation />{{ t("Confirmar salida", "Confirm departure") }}
             </button>
             <button
               type="button"
@@ -671,7 +689,7 @@ function confirmReceipt() {
               :disabled="locked"
               @click="move('cancelled')"
             >
-              {{ t("Cancelar reserva", "Cancel reservation") }}
+              <Undo2 />{{ t("Cancelar reserva", "Cancel reservation") }}
             </button>
           </div>
         </template>
@@ -763,7 +781,7 @@ function confirmReceipt() {
             class="primary ship-receive"
             :disabled="locked || !receiptValid || !noteValid"
           >
-            {{ t("Cerrar recepción", "Close receipt") }}
+            <Check />{{ t("Cerrar recepción", "Close receipt") }}
           </button>
         </form>
         <p v-else-if="current.status === 'arrived'">
@@ -788,6 +806,11 @@ function confirmReceipt() {
 </template>
 
 <style scoped>
+svg.ship-vehicle {
+  color: var(--teal);
+  vertical-align: middle;
+  margin-right: 3px;
+}
 .shipments {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

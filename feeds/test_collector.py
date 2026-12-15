@@ -102,6 +102,37 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual((result[0]["lat"], result[0]["lon"], result[0]["level"]), (4.9, -52.3, 0))
 
+    def test_emsc_public_id_precision_and_known_earthquakes_only(self):
+        item = {"id":"internal_id", "geometry":{"coordinates":[-62,14,-29]},
+                "properties":{"time":"2026-07-01T02:14:52.123Z", "source_id":"123",
+                              "mag":4.7,"flynn_region":"CARIBBEAN","evtype":"ke"}}
+        items = [item, {**item, "properties": {**item["properties"], "source_id":"222","evtype":"kx"}}]
+        with patch.object(c, "fetch", return_value=c.encode({"type":"FeatureCollection","features":items})) as get:
+            rows = c.emsc(PLACES, NOW)
+        self.assertEqual(get.call_args.args[1]["minmag"],4.5)
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r["at"],r["level"],r["mag"],r["id"]), (NOW-8,0,4.7,"123"))
+        self.assertTrue(r["url"].endswith("?id=123"))
+
+    def test_geofon_text_utc_latlon_and_atomic_failure(self):
+        header = "#EventID|Time|Latitude|Longitude|Magnitude|EventLocationName|EventType\n"
+        item = "gfz123|2026-07-01T02:14:56.8|4.85|-54.1|5.12|Test|earthquake\n"
+        body = header+item+item.replace("gfz123","gfz456").replace("earthquake","quarry blast")
+        with patch.object(c, "fetch", return_value=body.encode()):
+            rows = c.geofon(PLACES, NOW)
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r["at"],r["lat"],r["lon"],r["mag"]), (NOW-4,4.85,-54.1,5.12))
+        self.assertTrue(r["url"].endswith("?id=gfz123"))
+        with patch.object(c, "fetch", return_value=b"<html>maintenance"), self.assertRaises(ValueError):
+            c.geofon(PLACES, NOW)
+
+    def test_fdsn_no_content_does_not_create_fake_event(self):
+        with patch.object(c, "fetch", return_value=b""):
+            self.assertEqual(c.geofon(PLACES,NOW),[])
+            self.assertEqual(c.emsc(PLACES,NOW),[])
+
     def test_border_wait_direction_timezone_and_freshness(self):
         port = """<port><port_number>250401</port_number><border>Mexican Border</border>
             <port_status>Open</port_status><date>06/30/2026</date>

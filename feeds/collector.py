@@ -1,5 +1,7 @@
 """One ten-minute AidFlow import. Public places only, no user or vehicle data."""
 import argparse
+import csv
+import io
 import json
 import os
 import re
@@ -19,6 +21,8 @@ RADIUS = {"EQ": 100, "FL": 50, "TC": 200, "VO": 50, "WF": 30, "DR": 150, "TS": 1
 LEVEL = {"green": 1, "yellow": 2, "orange": 2, "red": 3}
 GDACS = "https://www.gdacs.org/xml/rss_7d.xml"
 USGS = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson"
+EMSC = "https://www.seismicportal.eu/fdsnws/event/1/query"
+GEOFON = "https://geofon.gfz.de/fdsnws/event/1/query"
 CBP = "https://bwt.cbp.gov/xml/bwt.xml"
 FLOW = "https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/12/json"
 WEATHER = "temperature_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code"
@@ -39,6 +43,8 @@ def fetch(url, query=None):
         url += "?" + urlencode(query, safe=",")
     with client.open(url, timeout=12) as response:
         data = response.read(LIMIT + 1)
+        if not data and response.status != 204:
+            raise ValueError("empty response")
     if len(data) > LIMIT:
         raise ValueError("response too large")
     return data
@@ -177,6 +183,67 @@ def usgs(places, now):
     return rows
 
 
+def catalog(url, fmt, now):
+    """FDSN defines HTTP 204 as a successful query without events."""
+    start = datetime.fromtimestamp(now-86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    return fetch(url, dict(minlat=-57, maxlat=34, minlon=-120, maxlon=-31,
+                           minmag=4.5, starttime=start, format=fmt, limit=200, nodata=204))
+
+
+def origin_time(value):
+    # GEOFON can send tenths. Before Python 3.11, fromisoformat accepts
+    # only millisecond or microsecond precision for fractional seconds.
+    value = re.sub(r"(?<=:\d\d)\.(\d{1,6})(?=Z?$|[+-])",
+                   lambda m: "." + m[1].ljust(6, "0"), value, count=1)
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if instant.tzinfo is None:  # FDSN text timestamps are UTC without the suffix.
+        instant = instant.replace(tzinfo=timezone.utc)
+    return int(instant.timestamp())
+
+
+def emsc(places, now):
+    body = catalog(EMSC, "json", now)
+    if not body:
+        return []
+    feed = json.loads(body)
+    if feed["type"] != "FeatureCollection" or not isinstance(feed["features"], list):
+        raise ValueError("invalid EMSC result")
+    rows = {}
+    for item in feed["features"]:
+        p = item["properties"]
+        # source_id is EMSC's public website ID, distinct from the portal's unid.
+        eid = str(p["source_id"])
+        if p.get("evtype") not in ("ke", "earthquake") or not eid.isdecimal() or p["mag"] < 4.5:
+            continue
+        lon, lat = item["geometry"]["coordinates"][:2]
+        row = event("EQ", eid, origin_time(p["time"]), lat, lon, None, p["mag"],
+                    p.get("flynn_region"), "https://www.emsc-csem.org/Earthquake_information/earthquake.php?id="+eid, now)
+        if row:
+            rows[eid] = row
+    return list(rows.values())
+
+
+def geofon(places, now):
+    body = catalog(GEOFON, "text", now)
+    if not body:
+        return []
+    feed = csv.DictReader(io.StringIO(body.decode("utf-8-sig")), delimiter="|")
+    if not {"#EventID", "Time", "Latitude", "Longitude", "Magnitude", "EventType"} <= set(feed.fieldnames or []):
+        raise ValueError("invalid GEOFON result")
+    rows = {}
+    for p in feed:
+        if p["EventType"] != "earthquake":
+            continue
+        eid, mag = p["#EventID"], float(p["Magnitude"])
+        if mag < 4.5:
+            continue
+        row = event("EQ", eid, origin_time(p["Time"]), float(p["Latitude"]), float(p["Longitude"]),
+                    None, mag, p.get("EventLocationName"), "https://geofon.gfz.de/eqinfo/event.php?id="+eid, now)
+        if row:
+            rows[eid] = row
+    return list(rows.values())
+
+
 # CBP port numbers mapped to the corresponding Mexican city in the public catalog.
 CROSSINGS = {
     "250401": 1159150751, "250601": 1159150751,  # Tijuana
@@ -285,7 +352,8 @@ def reason(exc):
     return f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
 
 
-SOURCES = {"open_meteo": weather, "gdacs": gdacs, "usgs": usgs, "cbp": cbp, "tomtom": tomtom}
+SOURCES = {"open_meteo": weather, "gdacs": gdacs, "emsc": emsc, "geofon": geofon,
+           "usgs": usgs, "cbp": cbp, "tomtom": tomtom}
 
 
 def main():

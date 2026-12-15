@@ -132,14 +132,14 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
     throw error;
   }
 }
-async function login(username: string, password: string) {
+async function login(username: string, password: string, code = "") {
   if (busy.value || token.value) throw new ApiError(409);
   const started = generation;
   busy.value = true;
   try {
     const session = await send<Session>(
       "/auth/login",
-      { username: username.trim().toLowerCase(), password },
+      { username: username.trim().toLowerCase(), password, code },
       "",
     );
     if (started !== generation) {
@@ -151,16 +151,39 @@ async function login(username: string, password: string) {
     busy.value = false;
   }
 }
-async function changePassword(current_password: string, password: string) {
+async function changePassword(
+  current_password: string,
+  password: string,
+  code = "",
+) {
   if (busy.value) throw new ApiError(409);
   busy.value = true;
   try {
     accept(
-      await request<Session>("/auth/password", { current_password, password }),
+      await request<Session>("/auth/password", {
+        current_password,
+        password,
+        code,
+      }),
     );
   } finally {
     busy.value = false;
   }
+}
+async function reauthenticate(current_password: string, code: string) {
+  accept(await request<Session>("/auth/reauth", { current_password, code }));
+}
+async function factor(
+  action: "confirm" | "renew" | "disable",
+  code: string,
+  current_password: string,
+) {
+  const data = await request<{ session: Session; recovery_codes: string[] }>(
+    "/auth/mfa/" + action,
+    action === "confirm" ? { code } : { code, current_password },
+  );
+  accept(data.session);
+  return data.recovery_codes;
 }
 async function refresh() {
   const current = await request<User>("/auth/me");
@@ -193,6 +216,8 @@ export function useAuth() {
     login,
     logout,
     changePassword,
+    reauthenticate,
+    factor,
     refresh,
     request,
     expire,

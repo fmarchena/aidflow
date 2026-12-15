@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   ArrowRight,
   Eye,
@@ -19,6 +19,9 @@ const { user, pending, busy, signedOut, login, logout, changePassword } =
 const account = computed(() => pending.value ?? user.value);
 const name = ref("");
 const current = ref("");
+const code = ref("");
+const needsCode = ref(false);
+const codeInput = ref<HTMLInputElement>();
 const next = ref("");
 const repeat = ref("");
 const reveal = ref(false);
@@ -28,6 +31,8 @@ const length = computed(() => Array.from(next.value).length);
 function clear() {
   current.value = next.value = repeat.value = error.value = "";
   reveal.value = false;
+  code.value = "";
+  needsCode.value = false;
 }
 watch(account, clear, { flush: "sync" });
 function cancel() {
@@ -55,14 +60,26 @@ async function submit() {
   }
   const changing = !!account.value;
   try {
-    if (changing) await changePassword(current.value, next.value);
-    else await login(name.value, current.value);
+    if (changing) await changePassword(current.value, next.value, code.value);
+    else await login(name.value, current.value, code.value);
     clear();
     if (user.value) emit("done");
   } catch (e) {
     const status = e instanceof ApiError ? e.status : 0;
+    code.value = "";
+    if (status === 428) {
+      needsCode.value = true;
+      await nextTick();
+      codeInput.value?.focus();
+      return;
+    }
     current.value = "";
-    if (status === 401 && !changing)
+    if (status === 401 && !changing && needsCode.value)
+      error.value = t(
+        "Revisa tu contraseña y usa un código nuevo del autenticador o uno de recuperación.",
+        "Check your password and use a fresh authenticator or recovery code.",
+      );
+    else if (status === 401 && !changing)
       error.value = t(
         "No se pudo iniciar sesión. Revisa tus datos o vuelve a intentarlo en 15 minutos.",
         "Unable to sign in. Check your credentials or try again in 15 minutes.",
@@ -151,6 +168,10 @@ async function submit() {
         >{{ t("Usuario", "Username") }}
         <input
           v-model="name"
+          @input="
+            needsCode = false;
+            code = '';
+          "
           name="username"
           type="text"
           autocapitalize="none"
@@ -192,6 +213,27 @@ async function submit() {
             <EyeOff v-if="reveal" /><Eye v-else />
           </button>
         </span>
+      </label>
+      <label v-if="needsCode"
+        >{{ t("Código de verificación", "Verification code") }}
+        <input
+          name="verification-code"
+          ref="codeInput"
+          type="password"
+          v-model.trim="code"
+          maxlength="48"
+          :disabled="busy"
+          autocomplete="one-time-code"
+          spellcheck="false"
+          autocapitalize="none"
+          required
+        />
+        <small>{{
+          t(
+            "Usa un código nuevo de 6 dígitos o un código de recuperación de un solo uso.",
+            "Use a fresh 6-digit code or a one-time recovery code.",
+          )
+        }}</small>
       </label>
       <template v-if="account">
         <label

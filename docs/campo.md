@@ -4,7 +4,7 @@
 
 ## Flujo de un piloto
 
-1. En **Usuarios**, administración crea cuentas individuales. Para el trabajo diario conviene asignar una cuenta de dirección a quien coordine y reservar administración para altas, cambios, revocaciones y recuperación. Distribuye el acceso inicial mediante un canal privado y verifica el cambio de contraseña. Consulta los [nueve roles](usuarios.md).
+1. En **Usuarios**, administración crea cuentas individuales y comprueba la identidad de cada titular. Activa cada cuenta desde **Pendientes → Gestionar → Activar cuenta → Confirmar**. Para el trabajo diario conviene asignar una cuenta de dirección a quien coordine y reservar administración para altas, cambios, revocaciones y recuperación. Distribuye el acceso inicial mediante un canal privado y verifica el cambio de contraseña. Consulta los [nueve roles y el segundo factor](usuarios.md).
 2. En **Campo**, administración o dirección crea una operación vacía. Usa un nombre breve y reconoce la operación seleccionada por su título y versión. Cada operación tiene sus propios equipos, inventarios y solicitudes.
 3. En **Red**, registra los centros que reciben lotes y los destinos que tienen necesidades. El mapa ubica el centro aproximado de cada localidad. Confirma en terreno dónde se realizará la entrega. Usa alias y evita direcciones privadas, historias clínicas y datos de beneficiarios.
 4. En **Suministros**, almacén registra los productos, sus unidades, gramos por unidad y necesidad de refrigeración. Selecciona el insumo e ingresa cada lote en su centro de origen. La fecha se interpreta hasta el final del día de Panamá. Elige después el destino e indica su necesidad total, incluyendo lo ya recibido y reservado.
@@ -23,6 +23,14 @@ Si hay 50 litros en bodega y una comunidad requiere 40, al reservar 30 quedan 20
 Campo consulta el estado cada 20 segundos mientras la pestaña sigue visible. El servidor valida pertenencia y permisos para cada acción. Cada mutación lleva un identificador único y la versión conocida. Si otro operador guarda antes, se actualiza la vista y se pide revisar la acción. Ante un corte de red, actualiza y consulta Actividad antes de repetir una entrada. El servidor admite la repetición del mismo identificador con el mismo actor y contenido sin duplicar el efecto.
 
 Los datos de Campo requieren conexión y persisten al acabar la sesión. Valida respaldo y recuperación, políticas de acceso, consentimiento, protección de datos y continuidad antes de ampliar el piloto. La disponibilidad de personas y vehículos se comprueba dentro de cada operación. Coordina manualmente si varias operaciones comparten la misma flota.
+
+## Reportes viales de la comunidad
+
+En **Red → Reportes viales** selecciona una localidad de la operación. Indica la demora observada en minutos, con un máximo de 180, si la vía está cerrada y una vigencia de 15, 30 o 60 minutos. Pueden informar administración, dirección, despacho, conductores, voluntarios y primera respuesta. Retira el aviso anterior para corregirlo.
+
+Una segunda persona de administración, dirección o despacho con acceso a la operación debe comprobar el informe y aprobar su publicación. Quien lo creó no puede aprobarlo. Se publica por localidad la mayor demora vigente, con la hora y el indicador de cierre. La proyección pública excluye autores, identificadores de operación y coordenadas GPS. El autor o un responsable puede retirar el aviso. Los avisos vencidos dejan de publicarse y se eliminan en la limpieza después de 30 días.
+
+Al vincular las fuentes, el ejercicio aplica esa espera a los viajes terrestres pertinentes. Para un cierre usa un mínimo de 30 minutos. Una localidad sin reportes tiene estado desconocido. Comprueba el tramo real con el equipo antes de despachar.
 
 ## Datos externos en el ejercicio
 

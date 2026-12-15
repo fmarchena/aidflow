@@ -5,6 +5,7 @@ mod auth;
 mod field;
 mod gps;
 mod operation;
+mod road;
 mod scenario;
 mod signals;
 mod strategy;
@@ -33,6 +34,7 @@ fn routes_api(route: &mut Router) {
     strategy::register(route);
     field::register(route);
     signals::register(route);
+    road::register(route);
     auth::register(route);
     gps::register(route);
     route.get("/aidflow/ready", ready);

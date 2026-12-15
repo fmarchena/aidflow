@@ -81,8 +81,10 @@ def svg(points, tolerance, closed=True):
     points = simplify(points, tolerance)
     if len(points) < (4 if closed else 2):
         return ""
-    coords = " ".join(f"{round(x * 1000)},{round(-y * 1000)}" for x, y in points)
-    return "M" + coords + ("Z" if closed else "")
+    # Relative SVG lines reduce the payload. Round before subtracting to retain every vertex.
+    coords = [(round(x * 1000), round(-y * 1000)) for x, y in points]
+    lines = " ".join(f"{x-u},{y-v}" for (u, v), (x, y) in zip(coords, coords[1:]))
+    return f"M{coords[0][0]},{coords[0][1]}l{lines}" + ("Z" if closed else "")
 
 
 def atlas(root):

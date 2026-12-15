@@ -1,23 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import {
-  Ambulance,
-  Car,
   ChevronRight,
   CircleAlert,
   Clock3,
   Fuel,
   Gauge,
-  Helicopter,
-  Plane,
-  PlaneTakeoff,
-  Ship,
   Truck,
   UserRoundCheck,
   UsersRound,
   Wrench,
 } from "lucide-vue-next";
 import type { Command, Kind, Live, Skill, Trip } from "./live";
+import { vehicleIcon } from "./fleetIcons";
 import { display, type T } from "./scenario";
 import { clock, duration, iso } from "./liveClock";
 import { usd } from "./transport";
@@ -61,14 +56,14 @@ const baseOptions = computed(() =>
 const vehicleType = computed(
   () =>
     ({
-      truck: [Truck, t("Camión", "Truck"), "driver"],
-      ambulance: [Ambulance, t("Ambulancia", "Ambulance"), "driver"],
-      car: [Car, t("Auto", "Car"), "driver"],
-      boat: [Ship, t("Lancha", "Boat"), "captain"],
-      helicopter: [Helicopter, t("Helicóptero", "Helicopter"), "pilot"],
-      plane: [Plane, t("Avión", "Plane"), "pilot"],
-      small_plane: [PlaneTakeoff, t("Avioneta", "Light aircraft"), "pilot"],
-    }) as const satisfies Record<Kind, readonly [unknown, string, Skill]>,
+      truck: [t("Camión", "Truck"), "driver"],
+      ambulance: [t("Ambulancia", "Ambulance"), "driver"],
+      car: [t("Auto", "Car"), "driver"],
+      boat: [t("Lancha", "Boat"), "captain"],
+      helicopter: [t("Helicóptero", "Helicopter"), "pilot"],
+      plane: [t("Avión", "Plane"), "pilot"],
+      small_plane: [t("Avioneta", "Light aircraft"), "pilot"],
+    }) as const satisfies Record<Kind, readonly [string, Skill]>,
 );
 const job = computed(() => ({
   driver: t("Chofer", "Driver"),
@@ -84,7 +79,8 @@ const fleet = computed(() =>
         (j) => j.order.vehicle === id && j.back > now.value,
       );
       const service = machine.ready > now.value;
-      const [icon, kind, skill] = vehicleType.value[v.kind];
+      const [kind, skill] = vehicleType.value[v.kind];
+      const icon = vehicleIcon(v.kind);
       const fuelRange = Math.floor((100 * machine.fuel) / machine.burn);
       const untilDue = Math.max(0, machine.due - machine.odometer);
       const status = service
@@ -700,7 +696,7 @@ button:enabled:hover {
   gap: 10px;
   text-align: left;
   padding: 12px 14px;
-  border-left: 4px solid transparent;
+  border-left: 1px solid transparent;
 }
 .fleet-pick + .fleet-pick {
   border-top: 1px solid var(--edge);
@@ -912,11 +908,17 @@ meter::-webkit-meter-suboptimum-value {
     grid-template-columns: 1fr 1fr;
   }
   .fleet-pick {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 20px minmax(0, 1fr);
     font-size: 12px;
+    padding: 9px 7px;
+    gap: 6px;
   }
   .fleet-pick svg:first-child {
-    display: none;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    background: transparent;
+    align-self: start;
   }
   .operations6,
   .relief6 {

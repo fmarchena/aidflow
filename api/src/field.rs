@@ -175,7 +175,7 @@ fn fail(ok: bool, code: u16) -> laravel::Result<()> {
         Err(laravel::abort(code))
     }
 }
-fn read<T: serde::de::DeserializeOwned>(r: &Request) -> laravel::Result<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(r: &Request) -> laravel::Result<T> {
     let bytes = r.content().or_abort(400)?;
     fail(bytes.len() <= 4096, 413)?;
     serde_json::from_slice(bytes.as_ref()).map_err(|_| laravel::abort(422))
@@ -546,9 +546,9 @@ async fn detail(op: String, u: &User) -> laravel::Result<Json<Detail>> {
     }
     let people = serde_json::to_string(&board.members)?;
     let all = manager(&u.role);
-    let row=db::query!("WITH people AS (SELECT id,username,role,active,NOT force_change AS ready,jsonb_exists(CAST({people} AS text)::jsonb,id::text) AS assigned FROM aidflow_users)
- SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'username',username,'role',role,'active',active,'ready',ready) ORDER BY username) FILTER(WHERE assigned),'[]')::text AS crew,
- COALESCE(jsonb_agg(jsonb_build_object('id',id,'username',username,'role',role) ORDER BY username) FILTER(WHERE NOT assigned AND active AND {all} AND role!='admin'),'[]')::text AS directory FROM people").select_one().await?.or_abort(500)?;
+    let row=db::query!("WITH people AS (SELECT id,username,role,active,approved,(approved AND NOT force_change) AS ready,jsonb_exists(CAST({people} AS text)::jsonb,id::text) AS assigned FROM aidflow_users)
+ SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'username',username,'role',role,'active',active,'approved',approved,'ready',ready) ORDER BY username) FILTER(WHERE assigned),'[]')::text AS crew,
+ COALESCE(jsonb_agg(jsonb_build_object('id',id,'username',username,'role',role) ORDER BY username) FILTER(WHERE NOT assigned AND active AND approved AND {all} AND role!='admin'),'[]')::text AS directory FROM people").select_one().await?.or_abort(500)?;
     let crew: String = row.try_get("crew")?;
     let directory: String = row.try_get("directory")?;
     let history = if mine {
@@ -604,7 +604,7 @@ async fn change(r: Request) -> laravel::Result<Json<Detail>> {
     fail(can(&u.role, &e.action), 403)?;
     if let Action::Member { id, add: true } = &e.action {
         let key = id.to_string();
-        db::query!("SELECT 1 FROM aidflow_users WHERE active AND id::text={key} AND role!='admin'")
+        db::query!("SELECT 1 FROM aidflow_users WHERE active AND approved AND id::text={key} AND role!='admin'")
             .select_one()
             .await?
             .or_abort(422)?;

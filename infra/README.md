@@ -34,3 +34,24 @@ docker buildx build --platform linux/amd64 --load -t "$PILOT_IMAGE" -f "$PILOT_D
 Use an absolute path for the staging directory. Distribute the image to all eligible nodes or a private registry. Substitute `PILOT_IMAGE` and `INGRESS_HOST` in `pilot.yaml`, apply the rendered resources and verify the rollout. Visit `/aidflow/#campo` via the public HTTPS hostname and confirm unauthenticated requests to `/api/aidflow/field/list` receive HTTP 401. Do not use real coordinates for automated tests.
 
 The deployment, service, ingress and network policy are named `pilot` in the `aidflow` namespace. For retirement after the frontend moves, remove only those four pilot resources. Preserve the API, collector, PostgreSQL and all persistent storage.
+
+## Encrypted recovery
+
+The optional [CronJob](backup.yaml) runs at minute 17 every six hours in America/Panama. It uses a dedicated read-only database role, PostgreSQL 17 tools, a memory-backed working directory and a separate PVC on a different Kubernetes node from the database. The dump contains users, second-factor recovery verifiers, audit logs, field operations, history and schema. Sessions, GPS associations and fixes, temporary exercises, feeds and short-lived road reports are excluded. The archive may contain personal data. Treat every copy as private.
+
+1. Generate an age identity on a trusted recovery machine. Keep the private identity outside the cluster and establish a second protected recovery path in independent custody. Only put the public recipient in ConfigMap `aidflow-recipient`, key `public.txt`. Back up the deployment's `APP_KEY` separately under encryption each time it changes. The database alone cannot restore enrolled authenticators.
+2. Create login `aidflow_archiver` with a random secret in a trusted administrative session. Grant CONNECT on database aidflow, USAGE on schema public and SELECT on its tables and sequences. Set the role's default_transaction_read_only to on. Set default privileges for the migration owner so future tables and sequences also grant SELECT. Verify this login cannot write. Store the password in secret `aidflow-archiver`, key `password`. Restrict access to secrets, pods and jobs in this namespace.
+3. Place the verified Linux age binary (tested with v1.4.0) and [backup.sh](backup.sh) in a clean image build context. Build with [backup.Dockerfile](backup.Dockerfile), distribute to eligible nodes, substitute BACKUP_IMAGE and apply the manifest. Verify anti-affinity, DNS and network policies. Trigger a test Job from the CronJob and verify its completion. Inspect job failures and the age of the newest complete archive regularly.
+4. The job traverses the archive, encrypts it for the public recipient and verifies a SHA-256 checksum. Retention is up to 28 successful copies within a 1 GiB budget, always retaining the latest two after successful creation. The working dump must fit in the 192 MiB memory volume. Review capacity, retention and frequency as the database grows. Missed runs increase potential loss.
+5. Export a sealed file with its checksum through a controlled read-only mount. Verify the checksum before decryption. Stream the decrypted dump into a disposable, isolated PostgreSQL instance of the same version. Use an empty target. A recovery rehearsal must never replace a running database.
+
+```bash
+set -euo pipefail
+sha256sum -c "$ARCHIVE.sha256"
+age -d -i "$RECOVERY_IDENTITY" "$ARCHIVE" |
+  pg_restore --exit-on-error --single-transaction --no-owner --no-acl -d "$EMPTY_ISOLATED_DB"
+```
+
+Check migrations, administrators, inventory, shipment history and orphan counts. Verify transient tables are empty. For a recovery, validate the matching application key, review accounts and revoked access since the snapshot, and rotate credentials as appropriate before routing traffic. Re-enroll tracking with fresh consent. See the [PostgreSQL dump documentation](https://www.postgresql.org/docs/17/backup-dump.html).
+
+A node-local PVC does not cover loss of the physical host, cluster compromise or deletion by an administrator. Arrange independently protected off-site copies and regular restore rehearsals before expanding beyond a pilot. Keep encrypted archives and all key material outside the repository and frontend build.

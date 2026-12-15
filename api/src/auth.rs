@@ -12,8 +12,11 @@ use std::num::NonZeroU32;
 use tokio::sync::Semaphore;
 
 mod accounts;
+mod mfa;
 
 pub fn register(router: &mut Router) {
+    mfa::register(router);
+    router.post("/aidflow/auth/activate", accounts::activate);
     router.post("/aidflow/auth/login", login);
     router.post("/aidflow/auth/password", password);
     router.post("/aidflow/auth/logout", logout);
@@ -55,6 +58,8 @@ struct Session {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Login {
+    #[serde(default)]
+    code: String,
     username: String,
     password: String,
 }
@@ -62,6 +67,8 @@ struct Login {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
+    #[serde(default)]
+    code: String,
     current_password: String,
     password: String,
 }
@@ -168,10 +175,11 @@ async fn verify(
     tx: &mut Transaction<'_>,
     name: &str,
     password: String,
+    code: &str,
 ) -> laravel::Result<Option<(User, bool)>> {
     let permit = KDF.try_acquire().map_err(|_| laravel::abort(429))?;
-    let row=db::query!(tx,"SELECT id::text AS id,username,role,force_change,salt,verifier,iterations,
-      active AND (NOT force_change OR temporary_until>now()) AND (locked_until IS NULL OR locked_until<=now()) AS enabled
+    let row=db::query!(tx,"SELECT id::text AS id,username,role,force_change,salt,verifier,iterations,mfa_seed,mfa_step,
+      active AND approved AND (NOT force_change OR temporary_until>now()) AND (locked_until IS NULL OR locked_until<=now()) AS enabled
       FROM aidflow_users WHERE username={name} FOR UPDATE").select_one().await?;
     let (salt, verifier, iterations): (Vec<u8>, Vec<u8>, i32) = match &row {
         Some(r) => (
@@ -201,7 +209,8 @@ async fn verify(
     };
     let user = User::from_row(&row)?;
     let enabled: bool = row.try_get("enabled")?;
-    if !valid || !enabled {
+    let valid = valid && enabled && mfa::check(tx, &row, &user.id, code).await?;
+    if !valid {
         let mut event = "denied";
         if enabled {
             let lock:bool=db::query!(tx,"UPDATE aidflow_users SET
@@ -255,7 +264,7 @@ async fn authenticate(r: &Request) -> laravel::Result<(User, bool)> {
     let row = db::query!(
         "UPDATE aidflow_sessions s SET activity=GREATEST(s.activity,now())
         FROM aidflow_users u WHERE s.user_id=u.id AND s.token_hash={hash} AND s.revoked_at IS NULL
-        AND s.expires_at>now() AND s.activity>now()-interval '30 minutes' AND u.active
+        AND s.expires_at>now() AND s.activity>now()-interval '30 minutes' AND u.active AND u.approved
         AND (NOT u.force_change OR u.temporary_until>now())
         RETURNING u.id::text AS id,u.username,u.role,u.force_change"
     )
@@ -279,7 +288,7 @@ pub(crate) async fn active_field_user(id: &str) -> laravel::Result<bool> {
     };
     let id = uuid.to_string();
     Ok(db::query!(
-        "SELECT 1 FROM aidflow_users WHERE id={id}::text::uuid AND active AND NOT force_change
+        "SELECT 1 FROM aidflow_users WHERE id={id}::text::uuid AND active AND approved AND NOT force_change
         AND role IN ('driver','volunteer','responder')"
     )
     .select_one()
@@ -297,7 +306,7 @@ async fn field(r: Request) -> laravel::Result<Json<Vec<User>>> {
         return Err(laravel::abort(403));
     }
     let rows = db::query!(
-        "SELECT id::text AS id,username,role FROM aidflow_users WHERE active AND NOT force_change
+        "SELECT id::text AS id,username,role FROM aidflow_users WHERE active AND approved AND NOT force_change
         AND role IN ('driver','volunteer','responder') ORDER BY username"
     )
     .select()
@@ -313,7 +322,7 @@ async fn login(r: Request) -> laravel::Result<Json<Session>> {
     let input: Login = read(&r)?;
     let name = normalize(&input.username).map_err(|_| laravel::abort(401))?;
     let mut tx = db::begin().await?;
-    let Some((user, temporary)) = verify(&mut tx, &name, input.password).await? else {
+    let Some((user, temporary)) = verify(&mut tx, &name, input.password, &input.code).await? else {
         tx.commit().await?;
         return Err(laravel::abort(401));
     };
@@ -327,7 +336,7 @@ async fn logout(r: Request) -> laravel::Result<Json<bool>> {
     let mut tx = db::begin().await?;
     if let Some(row) = db::query!(
         tx,
-        "UPDATE aidflow_sessions SET revoked_at=now() WHERE token_hash={hash}
+        "UPDATE aidflow_sessions SET revoked_at=now(),setup_seed=NULL,setup_until=NULL WHERE token_hash={hash}
         AND revoked_at IS NULL RETURNING user_id::text AS id"
     )
     .update_returning()
@@ -341,7 +350,7 @@ async fn logout(r: Request) -> laravel::Result<Json<bool>> {
 }
 
 async fn invalidate(tx: &mut Transaction<'_>, id: &str) -> laravel::Result<()> {
-    db::query!(tx,"UPDATE aidflow_sessions SET revoked_at=now() WHERE user_id={id}::text::uuid AND revoked_at IS NULL").update().await?;
+    db::query!(tx,"UPDATE aidflow_sessions SET revoked_at=now(),setup_seed=NULL,setup_until=NULL WHERE user_id={id}::text::uuid AND revoked_at IS NULL").update().await?;
     Ok(())
 }
 
@@ -382,7 +391,14 @@ async fn password(r: Request) -> laravel::Result<Json<Session>> {
         return Err(laravel::abort(422));
     }
     let mut tx = db::begin().await?;
-    let Some((user, _)) = verify(&mut tx, &actor.username, input.current_password).await? else {
+    let Some((user, _)) = verify(
+        &mut tx,
+        &actor.username,
+        input.current_password,
+        &input.code,
+    )
+    .await?
+    else {
         tx.commit().await?;
         return Err(laravel::abort(403));
     };
@@ -395,6 +411,30 @@ async fn password(r: Request) -> laravel::Result<Json<Session>> {
     let session = issue(&mut tx, user, false).await?;
     tx.commit().await?;
     Ok(Json(session))
+}
+
+// The scheduled feed ingestion job calls this even on days without alerts.
+pub(crate) async fn cleanup() -> laravel::Result<()> {
+    let days = std::env::var("AIDFLOW_AUTH_AUDIT_DAYS")
+        .ok()
+        .and_then(|s| s.parse::<i32>().ok())
+        .filter(|n| (1..=3650).contains(n))
+        .unwrap_or(180);
+    db::query!("DELETE FROM aidflow_auth_audit WHERE created_at<now()-make_interval(days=>{days})")
+        .delete()
+        .await?;
+    db::query!(
+        "DELETE FROM aidflow_sessions WHERE revoked_at IS NOT NULL OR expires_at<=now()
+        OR activity<=now()-interval '30 minutes'"
+    )
+    .delete()
+    .await?;
+    db::query!(
+        "UPDATE aidflow_sessions SET setup_seed=NULL,setup_until=NULL WHERE setup_until<=now()"
+    )
+    .update()
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

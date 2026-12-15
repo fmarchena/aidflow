@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import {
+  MapPinned,
   ZoomIn,
   ZoomOut,
   LocateFixed,
@@ -206,7 +207,11 @@ const pos = (p: { x: number; y: number }) => ({
 </script>
 <template>
   <div class="geo" :class="{ compact }">
-    <div class="mapTools">
+    <div
+      class="mapTools"
+      role="group"
+      :aria-label="t('Escala del mapa', 'Map extent')"
+    >
       <button
         :aria-pressed="!regional"
         @click="
@@ -214,7 +219,7 @@ const pos = (p: { x: number; y: number }) => ({
           reset();
         "
       >
-        {{ label }}</button
+        <MapPinned />{{ label }}</button
       ><button
         :aria-pressed="regional"
         @click="
@@ -422,8 +427,12 @@ const pos = (p: { x: number; y: number }) => ({
   left: 13px;
   top: 12px;
 }
+.mapTools {
+  max-width: calc(100% - 26px);
+}
 .mapTools button {
-  min-height: 30px;
+  min-height: 34px;
+  line-height: 1.2;
   padding: 0 10px;
   font-size: 12px;
   border-radius: 7px;
@@ -434,18 +443,21 @@ const pos = (p: { x: number; y: number }) => ({
   color: var(--dark);
 }
 .mapTools svg {
-  width: 15px;
+  width: 16px;
+  height: 16px;
 }
 .geo-control {
   bottom: 12px;
   top: auto;
 }
 .geo-control button {
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
 }
 .credits {
   position: absolute;
+  max-width: calc(100% - 152px);
+  text-align: right;
   right: 8px;
   bottom: 9px;
   color: #476671;
@@ -543,6 +555,7 @@ const pos = (p: { x: number; y: number }) => ({
     min-height: 272px;
   }
   .mapTools {
+    max-width: calc(100% - 14px);
     left: 7px;
     top: 7px;
   }
@@ -553,10 +566,6 @@ const pos = (p: { x: number; y: number }) => ({
   .geo-control {
     left: 7px;
     bottom: 7px;
-  }
-  .credits {
-    font-size: 9px;
-    max-width: 55%;
   }
   .point.stop,
   .base {

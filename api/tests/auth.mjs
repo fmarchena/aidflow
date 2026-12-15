@@ -1,7 +1,7 @@
 // Run only against a disposable loopback database with the private QA seed.
 // Keep credentials and responses out of assertions, exceptions and logs.
 import { readFileSync, statSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 
 const base = new URL(process.env.API);
 const admin = process.env.AUTH_QA_USER || "qaadmin";
@@ -86,7 +86,22 @@ const id = driver.user.id;
 await create(adminToken, fieldName.toUpperCase(), "volunteer", 409);
 const field = () => call("/auth/field", adminToken);
 check(!(await field()).some((u) => u.id === id), "pending profile excluded");
+const approval = await account(id);
+check(
+  !approval.approved && approval.force_change && approval.active,
+  "account awaits manual approval",
+);
+await login(fieldName, driver.temporary_password, 401);
+await call("/auth/activate", adminToken, target(approval));
+await call("/auth/activate", adminToken, target(approval), 409);
+check(
+  (await account(id)).approved && (await account(id)).force_change,
+  "manual approval did not bypass first password",
+);
+check(!(await field()).some((u) => u.id === id), "unready driver excluded");
 const pending = await login(fieldName, driver.temporary_password);
+await call("/field/list", pending.token, undefined, 403);
+await call("/auth/mfa", pending.token, undefined, 403);
 const driverPassword = generate();
 const one = await change(
   pending.token,
@@ -101,6 +116,7 @@ check(
 await call("/auth/users", one.token, undefined, 403);
 await call("/auth/field", one.token, undefined, 403);
 await call("/auth/audit", one.token, undefined, 403);
+await call("/auth/activate", one.token, target(approval), 403);
 await create(one.token, "qa-" + identifier + "x", "admin", 403);
 const two = await login(fieldName, driverPassword);
 const stale = await account(id);
@@ -129,6 +145,7 @@ const entries = await call("/auth/audit", auditor.token);
 for (const key of [
   "login",
   "create",
+  "activate",
   "revoke",
   "disable",
   "password",
@@ -168,6 +185,138 @@ const resetSession = await login(fieldName, reset.temporary_password);
 check(resetSession.must_change, "temporary reset");
 await call("/auth/logout", resetSession.token, {});
 await me(resetSession.token, 401);
+// Construct an authenticator for this single fictitious enrollment. No real
+// seed, password or bearer token is printed or accepted from the command line.
+function testPin(base32) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = Array.from(base32, (c) =>
+    alphabet.indexOf(c).toString(2).padStart(5, "0"),
+  ).join("");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const mac = createHmac("sha1", key).update(counter).digest();
+  return String(
+    (mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1000000,
+  ).padStart(6, "0");
+}
+const final = generate();
+const step = await login(fieldName, reset.temporary_password);
+const enrolled = await change(step.token, reset.temporary_password, final);
+const proof = { current_password: final };
+await call(
+  "/auth/mfa/start",
+  enrolled.token,
+  { current_password: generate() },
+  403,
+);
+const registration = await call("/auth/mfa/start", enrolled.token, proof);
+check(
+  registration.expires > Date.now() && registration.seed.length === 32,
+  "enrollment setup",
+);
+await call("/auth/mfa/confirm", enrolled.token, { code: "invalid" }, 403);
+const pin = testPin(registration.seed);
+const activated = await call("/auth/mfa/confirm", enrolled.token, {
+  code: pin,
+});
+await me(enrolled.token, 401);
+const mfaToken = activated.session.token;
+const codes = activated.recovery_codes;
+check(new Set(codes).size === 8, "one-use recovery codes");
+const status = await call("/auth/mfa", mfaToken);
+check(status.enabled && status.remaining === 8, "MFA status");
+await login(fieldName, final, 428);
+const withCode = (code, status) =>
+  call(
+    "/auth/login",
+    null,
+    { username: fieldName, password: final, code },
+    status,
+  );
+await withCode(pin, 401);
+const backup = await withCode(codes[0]);
+await withCode(codes[0], 401);
+check(
+  (await call("/auth/mfa", backup.token)).remaining === 7,
+  "recovery consumed",
+);
+await call("/auth/mfa/disable", backup.token, proof, 428);
+const confirmed = await call("/auth/reauth", backup.token, {
+  ...proof,
+  code: codes[1],
+});
+await me(backup.token, 401);
+const rotated = await call("/auth/mfa/renew", confirmed.token, {
+  ...proof,
+  code: codes[2],
+});
+await me(confirmed.token, 401);
+await me(mfaToken, 401);
+await withCode(codes[3], 401);
+const resetMfa = await call(
+  "/auth/reset",
+  adminToken,
+  target(await account(id)),
+);
+await me(rotated.session.token, 401);
+await login(fieldName, resetMfa.temporary_password, 428);
+check((await account(id)).mfa, "password reset must preserve MFA");
+const tempMfa = await call("/auth/login", null, {
+  username: fieldName,
+  password: resetMfa.temporary_password,
+  code: rotated.recovery_codes[0],
+});
+const lastPassword = generate();
+const lastSession = await call("/auth/password", tempMfa.token, {
+  current_password: resetMfa.temporary_password,
+  password: lastPassword,
+  code: rotated.recovery_codes[1],
+});
+const off = await call("/auth/mfa/disable", lastSession.token, {
+  current_password: lastPassword,
+  code: rotated.recovery_codes[2],
+});
+await me(lastSession.token, 401);
+check(
+  !(await call("/auth/mfa", off.session.token)).enabled,
+  "MFA disabled with proof",
+);
+await call("/auth/logout", off.session.token, {});
+const loginAfter = await login(fieldName, lastPassword);
+await call("/auth/logout", loginAfter.token, {});
+// Account lockout test is limited to a disposable QA account on loopback.
+for (let i = 0; i < 5; i++) await login(fieldName, generate(), 401);
+check((await account(id)).locked, "account limited after five failures");
+await login(fieldName, lastPassword, 401);
+await call("/auth/reset", adminToken, target(await account(id)));
+check(!(await account(id)).locked, "reset clears temporary lock");
+const history = await call("/auth/audit", adminToken);
+for (const event of [
+  "mfa_enabled",
+  "mfa_renewed",
+  "recovery_used",
+  "mfa_disabled",
+  "reauth",
+  "locked",
+  "reset",
+])
+  check(
+    history.some((entry) => entry.event === event),
+    "security audit missing " + event,
+  );
+const publicData = JSON.stringify([history, await users(), status]);
+for (const secretValue of [
+  registration.seed,
+  ...codes,
+  ...rotated.recovery_codes,
+  lastPassword,
+  off.session.token,
+])
+  check(!publicData.includes(secretValue), "secret leaked into history");
+console.log(
+  "OK · Activación manual, TOTP, recuperación de un solo uso, reautenticación, conservación de MFA y bloqueo",
+);
 try {
   // Optionally run the related field suites without copying the credential to a command line.
   process.env.FIELD_TOKEN = adminToken;

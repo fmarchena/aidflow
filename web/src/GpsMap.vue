@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { vehicleIcon } from "./fleetIcons";
 import { LocateFixed, Minus, Plus, ScanLine } from "lucide-vue-next";
 import atlas from "./atlas.json";
 import roads from "./roads.json";
@@ -12,6 +13,7 @@ const props = defineProps<{
   now: number;
   t: T;
   vehicle: (id: string) => string;
+  kind?: (id: string) => string | undefined;
 }>();
 const emit = defineEmits<{ select: [id: string] }>();
 const surface = ref<HTMLElement>();
@@ -293,7 +295,7 @@ const towns = computed(() => {
         :title="vehicle(m.track.vehicle)"
         @click="emit('select', m.track.id)"
       >
-        <LocateFixed /><span
+        <component :is="vehicleIcon(kind?.(m.track.vehicle))" /><span
           v-if="m.chosen"
           :class="{ under: m.y < 85 }"
           :style="{

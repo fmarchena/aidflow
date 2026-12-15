@@ -1,5 +1,5 @@
 use super::*;
-use crate::signals::{Entry, now};
+use crate::signals::{Entry, Origin, now, representatives};
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub(super) struct Radar {
@@ -26,6 +26,8 @@ struct Applied {
     base: usize,
     at: u64,
     stamp: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
 }
 impl Radar {
     pub(super) fn toggle(&mut self, on: bool, crossing: &Option<String>) -> Check<()> {
@@ -96,6 +98,10 @@ fn local(row: &Entry, base: usize, crossing: &Option<String>) -> Option<Conditio
         "cbp" if crossing.as_deref() == Some(&row.key) => {
             c.minutes = v["delay"].as_u64()?.min(1440);
         }
+        "community" => {
+            let minimum = if v["closed"].as_bool()? { 30 } else { 0 };
+            c.minutes = v["minutes"].as_u64()?.clamp(minimum, 180);
+        }
         _ => return None,
     }
     if c.road + c.air + c.sea + c.minutes > 0 {
@@ -160,7 +166,11 @@ impl Live {
     pub(super) fn refresh(&mut self, rows: &[Entry], stamp: u64) {
         self.radar.checked = stamp;
         self.radar.conditions.clear();
-        for row in rows.iter().filter(|r| r.until > stamp) {
+        let primary = representatives(rows, stamp);
+        for (index, row) in rows.iter().enumerate() {
+            if row.until <= stamp || primary[index] != index {
+                continue;
+            }
             let v = &row.data;
             if let Some(place) = v["place"].as_u64() {
                 if let Some(i) = self.bases.iter().position(|b| u64::from(b.place) == place)
@@ -191,6 +201,7 @@ impl Live {
                 continue;
             };
             let observed = v["at"].as_u64().unwrap_or(0);
+            let origin = Origin::from_entry(row);
             for i in 0..self.bases.len() {
                 let km = crate::logistics::range_km(self.bases[i].place, lat, lon);
                 if km > radius
@@ -198,8 +209,16 @@ impl Live {
                         a.base == i
                             && ((a.key == row.key && a.source == row.source)
                                 || (a.source != row.source
-                                    && kind == KindOfEvent::Quake
-                                    && a.at.abs_diff(observed) <= 300))
+                                    && origin.as_ref().is_some_and(|current| {
+                                        if let Some(prior) = &a.origin {
+                                            prior.matches(current)
+                                        } else {
+                                            // Older saved runs don't have coordinates. A wildfire
+                                            // or a flood must never suppress a later earthquake.
+                                            (a.source == "usgs" || a.key.starts_with("EQ"))
+                                                && a.at.abs_diff(observed) <= 90
+                                        }
+                                    })))
                     })
                 {
                     continue;
@@ -211,6 +230,7 @@ impl Live {
                         base: i,
                         at: observed,
                         stamp,
+                        origin: origin.clone(),
                     });
                 }
             }
@@ -319,5 +339,51 @@ mod tests {
         s.refresh(&[row], now());
         assert_eq!(s.hazards.len(), 1);
         assert_eq!(s.hazards[0].base, 0);
+    }
+    #[test]
+    fn confirmed_road_reports_are_road_only_and_expire() {
+        let mut s = Live::seed(&Operation::start(4).unwrap(), 10);
+        let stamp = now();
+        let mut row = Entry {
+            source: "community".into(),
+            key: PAN.to_string(),
+            data: json!({"place":PAN,"at":stamp,"closed":true,"minutes":7}),
+            fetched: stamp,
+            until: stamp + 10,
+        };
+        s.radar.enabled = true;
+        s.refresh(std::slice::from_ref(&row), stamp);
+        let c = &s.radar.conditions[0];
+        assert_eq!((c.minutes, c.air, c.sea, c.road), (30, 0, 0, 0));
+        row.data["minutes"] = json!(44);
+        s.refresh(std::slice::from_ref(&row), stamp);
+        assert_eq!(s.radar.conditions[0].minutes, 44);
+        s.refresh(&[row], stamp + 10);
+        assert!(s.radar.conditions.is_empty());
+    }
+
+    #[test]
+    fn a_quake_is_not_applied_twice_when_sources_rotate() {
+        let mut s = Live::seed(&Operation::start(4).unwrap(), 10);
+        s.radar.enabled = true;
+        let stamp = now();
+        let row = |source: &str, key: &str, delta: u64, level: u64| Entry {
+            source: source.into(),
+            key: key.into(),
+            fetched: stamp,
+            until: stamp + 1800,
+            data: json!({"kind":"EQ","level":level,"at":stamp-60+delta,"lat":8.97,
+                        "lon":-79.53,"radius":15,"mag":5.1}),
+        };
+        s.refresh(
+            &[row("geofon", "gfz123", 3, 0), row("gdacs", "EQ111", 0, 1)],
+            stamp,
+        );
+        assert_eq!(s.radar.applied.len(), 1);
+        assert_eq!(s.radar.applied[0].source, "gdacs");
+        s.refresh(&[row("emsc", "222", 8, 0)], stamp + 20);
+        assert_eq!(s.hazards.len(), 1);
+        s.refresh(&[row("emsc", "333", 180, 0)], stamp + 180);
+        assert_eq!(s.hazards.len(), 2);
     }
 }

@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Copy,
 } from "lucide-vue-next";
+import { vehicleIcon } from "./fleetIcons";
 import { ApiError, request, templates, type Snapshot } from "./api";
 import {
   display,
@@ -427,7 +428,11 @@ function jump() {
         <div v-if="kind" class="draft-title">
           {{ t("Borrador", "Draft") }} · <b>{{ display(draft.name, t) }}</b>
         </div>
-        <div class="groups">
+        <div
+          class="groups"
+          role="group"
+          :aria-label="t('Catálogos', 'Catalogs')"
+        >
           <button
             :aria-pressed="!kind && !routing"
             @click="
@@ -584,7 +589,14 @@ function jump() {
             {{ category.tip }} {{ t("Máximo", "Limit") }} {{ category.max }}.
           </p>
           <div v-for="(row, i) in draft[kind]" :key="i" class="record">
-            <span class="tile"><component :is="category.icon" /></span>
+            <span class="tile"
+              ><component
+                :is="
+                  kind === 'vehicles'
+                    ? vehicleIcon(draft.network?.fleet[i]?.mode)
+                    : category.icon
+                "
+            /></span>
             <div>
               <b>{{ display(row.name, t) }}</b>
               <p>{{ describe(kind, i) }}</p>
@@ -968,7 +980,10 @@ aside p:last-child {
     padding: 18px;
   }
   .record .tile {
-    display: none;
+    width: 22px;
+    height: 22px;
+    background: transparent;
+    margin: 0;
   }
 }
 @media (max-width: 930px) {
@@ -1009,9 +1024,7 @@ aside p:last-child {
     display: flex;
     flex-shrink: 0;
   }
-  .record .tile {
-    display: flex;
-  }
+
   .record div {
     min-width: 0;
   }
@@ -1057,11 +1070,24 @@ aside p:last-child {
   fieldset {
     padding: 13px 12px 0;
   }
-  .record .tile {
-    display: none;
-  }
   .record {
-    gap: 4px;
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto auto;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .record div {
+    grid-column: 2/-1;
+  }
+  .record .availability {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .record .edit {
+    grid-column: 3;
+  }
+  .record .remove {
+    grid-column: 4;
   }
   .record p {
     font-size: 12px;
@@ -1073,12 +1099,7 @@ aside p:last-child {
   .record .icon {
     width: 32px;
   }
-  .record div {
-    min-width: 46%;
-  }
-  .record {
-    font-size: 13px;
-  }
+
   .create {
     padding: 0 8px;
   }
@@ -1097,12 +1118,7 @@ aside p:last-child {
   .groups {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .record div {
-    min-width: 100%;
-  }
-  .record .edit {
-    margin-left: auto;
-  }
+
   .groups button {
     flex-direction: row;
     align-items: center;

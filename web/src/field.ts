@@ -57,7 +57,7 @@ export type Detail = {
   enabled: boolean;
   revision: number;
   board: Board;
-  crew: (User & { active: boolean; ready?: boolean })[];
+  crew: (User & { active: boolean; approved?: boolean; ready?: boolean })[];
   directory: User[];
   history: {
     username: string;

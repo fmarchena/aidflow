@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { view } from "./lazy";
 import { ref, computed, watch, reactive, onUnmounted } from "vue";
 import {
   RadioTower,
@@ -23,15 +24,20 @@ import {
   AlertTriangle,
   CheckCircle2,
   FlaskConical,
-  ClipboardList,
+  Snowflake,
+  Wallet,
+  UserRound,
+  UserRoundPlus,
+  MapPinPlus,
 } from "lucide-vue-next";
+import { vehicleIcon } from "./fleetIcons";
 import Signals from "./Signals.vue";
 import CommandCenter from "./CommandCenter.vue";
 import Cooperation from "./Cooperation.vue";
-import { viaPath } from "./motion";
+import { viaPath, pathState, prepareDetours } from "./motion";
 import StrategyStats from "./StrategyStats.vue";
 import LiveMap from "./LiveMap.vue";
-import LiveEditor from "./LiveEditor.vue";
+const LiveEditor = view(() => import("./LiveEditor.vue"));
 import { cities, usd } from "./transport";
 import { roadKm } from "./paths";
 import { display, dayLabel, type T } from "./scenario";
@@ -535,7 +541,7 @@ const totals = computed(() => {
     [Box, t("Entregas", "Deliveries"), done],
     [HeartPulse, t("Primeros auxilios", "First aid"), treated + " / " + needs],
     [UsersRound, t("Voluntarios", "Volunteers"), x.people.length],
-    [ClipboardList, t("Saldo USD", "USD left"), usd(x.budget - x.spent)],
+    [Wallet, t("Saldo USD", "USD left"), usd(x.budget - x.spent)],
   ];
 });
 watch(message, (v) => {
@@ -549,6 +555,7 @@ watch(message, (v) => {
   <section class="strategy">
     <div class="page-title">
       <div>
+        <h1>{{ t("Red de respuesta", "Response network") }}</h1>
         <div class="eyebrow">
           <RadioTower />{{
             t(
@@ -557,7 +564,6 @@ watch(message, (v) => {
             )
           }}
         </div>
-        <h1>{{ t("Red de respuesta", "Response network") }}</h1>
       </div>
       <div class="buttons">
         <button class="secondary scenario" @click="$emit('scenario')">
@@ -575,7 +581,7 @@ watch(message, (v) => {
           @click="edit('add_base')"
           :disabled="!s || readOnly"
         >
-          <Plus />{{ t("Nuevo punto", "Add location") }}
+          <MapPinPlus />{{ t("Nuevo punto", "Add location") }}
         </button>
       </div>
     </div>
@@ -702,7 +708,21 @@ watch(message, (v) => {
             @select="choose"
             @focus="selectTrip"
           />
-          <div v-if="!sync" class="map-foot">
+          <div v-if="pathState === 'loading'" class="map-foot" role="status">
+            {{ t("Cargando desvíos…", "Loading detours…") }}
+          </div>
+          <div v-else-if="pathState === 'error'" class="map-foot" role="alert">
+            {{
+              t(
+                "No se pudo mostrar el desvío. Se ve el trazado base.",
+                "Detour unavailable. Showing the original path.",
+              )
+            }}
+            <button class="text" @click="prepareDetours">
+              {{ t("Reintentar", "Retry") }}
+            </button>
+          </div>
+          <div v-else-if="!sync" class="map-foot">
             {{
               t(
                 "Posiciones estimadas desde el último contacto",
@@ -721,7 +741,11 @@ watch(message, (v) => {
           </div>
         </section>
         <section class="panel actions5" ref="actions">
-          <div class="panes">
+          <div
+            class="panes"
+            role="group"
+            :aria-label="t('Coordinación', 'Coordination')"
+          >
             <button
               v-for="(text, k) in [
                 t('Despachar', 'Dispatch'),
@@ -733,7 +757,9 @@ watch(message, (v) => {
               :aria-pressed="pane === k"
               @click="k === 0 ? compose() : (pane = k)"
             >
-              {{ text }}
+              <component :is="[Navigation, MapPin, Truck, UsersRound][k]" />{{
+                text
+              }}
             </button>
           </div>
           <div class="inside">
@@ -856,7 +882,8 @@ watch(message, (v) => {
                 >
               </div>
               <small class="hint" v-if="vehicle"
-                >{{ kindName(vehicle.kind) }} · {{ vehicle.speed }} km/h ·
+                ><component :is="vehicleIcon(vehicle.kind)" />
+                {{ kindName(vehicle.kind) }} · {{ vehicle.speed }} km/h ·
                 {{ vehicle.kg }} kg · {{ t("Máx.", "Max") }} {{ capacity }}
                 {{ display(item!.unit, t) }}
                 {{
@@ -1002,7 +1029,12 @@ watch(message, (v) => {
               <div class="stock5">
                 <div v-for="(p, i) in s.items" :key="i">
                   <div class="head5">
-                    <b>{{ itemName(p.name) }} {{ p.cold ? "❄" : "" }}</b>
+                    <b
+                      >{{ itemName(p.name) }}
+                      <span v-if="p.cold" class="cold-chain"
+                        ><Snowflake />{{ t("Frío", "Cold") }}</span
+                      ></b
+                    >
                     <strong
                       >{{
                         b.kind === "hub"
@@ -1095,9 +1127,16 @@ watch(message, (v) => {
                   :class="['trip5', { chosen: focus === id }]"
                   :key="id"
                 >
-                  <button class="triphead" @click="selectTrip(id)">
+                  <button
+                    class="triphead"
+                    :aria-pressed="focus === id"
+                    @click="selectTrip(id)"
+                  >
                     <span
-                      >#{{ id + 1 }} ·
+                      ><component
+                        :is="vehicleIcon(s.fleet[j.order.vehicle].kind)"
+                      />
+                      #{{ id + 1 }} ·
                       {{ display(s.fleet[j.order.vehicle].name, t) }}</span
                     ><b>{{ phase(j) }}</b>
                   </button>
@@ -1207,14 +1246,14 @@ watch(message, (v) => {
                   :disabled="locked"
                   @click="edit('join')"
                 >
-                  <Plus />{{ t("Voluntario", "Volunteer") }}
+                  <UserRoundPlus />{{ t("Voluntario", "Volunteer") }}
                 </button>
                 <button
                   class="secondary fleet5"
                   :disabled="locked"
                   @click="edit('fleet')"
                 >
-                  <Plus />{{ t("Vehículo", "Vehicle") }}
+                  <Truck />{{ t("Vehículo", "Vehicle") }}
                 </button>
               </div>
               <label
@@ -1230,7 +1269,8 @@ watch(message, (v) => {
               <div class="teamfeed">
                 <div v-for="{ v, i } in fleet" class="person5">
                   <b
-                    >{{ display(v.name, t) }}
+                    ><component :is="vehicleIcon(v.kind)" />
+                    {{ display(v.name, t) }}
                     {{
                       v.owner != null
                         ? "· " + display(s.people[v.owner].name, t)
@@ -1238,7 +1278,10 @@ watch(message, (v) => {
                     }}</b
                   ><small
                     >{{ kindName(v.kind) }} · {{ v.speed }} km/h · {{ v.kg }} kg
-                    · {{ v.cents }} ¢/km {{ v.cold ? "❄" : "" }}</small
+                    · {{ v.cents }} ¢/km
+                    <span v-if="v.cold" class="cold-chain"
+                      ><Snowflake />{{ t("Frío", "Cold") }}</span
+                    ></small
                   ><button
                     class="text"
                     :disabled="isBusy(i)"
@@ -1251,7 +1294,8 @@ watch(message, (v) => {
                   </button>
                 </div>
                 <div v-for="{ p, i } in crew" class="person5">
-                  <b>{{ display(p.name, t) }}</b><small
+                  <b><UserRound /> {{ display(p.name, t) }}</b
+                  ><small
                     >{{ skillName(p.skill) }} · {{ duration(remaining(i)) }} /
                     {{ p.hours }} h</small
                   ><span>{{
@@ -1489,6 +1533,9 @@ watch(message, (v) => {
   background: #ffebea;
   color: #b44433;
 }
+.stat > div {
+  min-width: 0;
+}
 .stat strong {
   font:
     800 22px Manrope,
@@ -1579,18 +1626,21 @@ watch(message, (v) => {
   border-top: 1px solid var(--edge);
 }
 .panes {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   border-bottom: 1px solid var(--edge);
-  padding: 10px 12px;
-  flex-wrap: wrap;
+  padding: 8px;
 }
 .panes button {
-  flex: auto;
-  font-size: 13px;
-  min-height: 36px;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.25;
+  min-height: 54px;
+  gap: 4px;
   color: #4e666c;
-  padding: 0 6px;
+  padding: 6px 2px;
   border-radius: 8px;
 }
 .panes [aria-pressed="true"],
@@ -1721,11 +1771,18 @@ watch(message, (v) => {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px;
 }
+.person5 > b svg,
+.triphead span svg,
+.hint svg {
+  vertical-align: middle;
+  color: var(--teal);
+  margin-right: 3px;
+}
 .person5 small {
   grid-row: 2;
 }
 .person5 button,
-.person5 span {
+.person5 > span {
   grid-row: 1/3;
   grid-column: 2;
   align-self: center;
@@ -1823,19 +1880,34 @@ watch(message, (v) => {
 .strategy .note5 {
   margin: 18px 0;
 }
-@media (max-width: 1120px) {
+@media (max-width: 1350px) {
   .stat {
     padding: 0 7%;
     gap: 6px;
   }
   .stat svg {
-    display: none;
+    width: 20px;
+    height: 20px;
+    padding: 0;
   }
-  .grid5 {
-    gap: 14px;
+  .stat:nth-child(n) svg {
+    background: transparent;
   }
   .stat strong {
     font-size: 20px;
+  }
+}
+@media (min-width: 921px) and (max-width: 1024px) {
+  .stat {
+    padding-inline: 5%;
+  }
+  .stat strong {
+    font-size: 18px;
+  }
+}
+@media (max-width: 1120px) {
+  .grid5 {
+    gap: 14px;
   }
   .controls > * {
     padding-inline: 7px;
@@ -1849,18 +1921,14 @@ watch(message, (v) => {
     grid-template-columns: repeat(3, 1fr);
     row-gap: 18px;
   }
-  .stat svg {
-    display: block;
-  }
+
   .stat:nth-child(3) {
     border: 0;
   }
   .gridhubs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .panes button {
-    min-height: 40px;
-  }
+
   .strategy .page-title {
     align-items: flex-start;
     flex-direction: column;
@@ -1872,7 +1940,11 @@ watch(message, (v) => {
 }
 @media (max-width: 620px) {
   .stat svg {
-    display: none;
+    width: 17px;
+    height: 17px;
+  }
+  .stat {
+    padding: 0 5%;
   }
   .stat strong {
     font-size: 17px;
@@ -1926,10 +1998,7 @@ watch(message, (v) => {
     gap: 1px;
     padding: 6px 4px;
   }
-  .panes button {
-    font-size: 12px;
-    padding: 0 5px;
-  }
+
   .pair {
     gap: 7px;
   }
@@ -1959,11 +2028,11 @@ watch(message, (v) => {
     font-size: 12px;
   }
   .strategy .eyebrow {
-    font-size: 9px;
-    letter-spacing: 0.075em;
+    font-size: 11px;
+    letter-spacing: 0;
   }
 }
-@media (max-width: 370px) {
+@media (max-width: 520px) {
   .statrow {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -1973,15 +2042,14 @@ watch(message, (v) => {
   .stat:nth-child(2n) {
     border-right: 0;
   }
+}
+@media (max-width: 370px) {
   .controls > * {
     font-size: 11px;
     padding: 0 5px;
   }
   .panes button {
     font-size: 11px;
-  }
-  .strategy .eyebrow {
-    font-size: 8px;
   }
 }
 .drills {

@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { Plus, Trash2, Route as RouteIcon } from "lucide-vue-next";
+import { vehicleIcon } from "./fleetIcons";
+import {
+  Plus,
+  Trash2,
+  Route as RouteIcon,
+  Truck,
+  Warehouse,
+  Snowflake,
+} from "lucide-vue-next";
 import {
   cities,
   countries,
@@ -73,7 +81,11 @@ function addVendor() {
       {{ t("Activar logística", "Enable logistics") }}
     </button>
     <template v-else>
-      <div class="segments">
+      <div
+        class="segments"
+        role="group"
+        :aria-label="t('Red de suministro', 'Supply network')"
+      >
         <button
           v-for="(title, i) in [
             t('Rutas', 'Routes'),
@@ -84,7 +96,7 @@ function addVendor() {
           :aria-pressed="section === i"
           @click="section = i"
         >
-          {{ title }}
+          <component :is="[RouteIcon, Truck, Warehouse][i]" />{{ title }}
         </button>
       </div>
       <template v-if="section === 0">
@@ -194,7 +206,8 @@ function addVendor() {
         </p>
         <div class="block" v-for="(f, i) in net.fleet" :key="i">
           <b
-            >{{ display(c.vehicles[i].name, t) }} · {{ c.vehicles[i].kg }} kg ×
+            ><component :is="vehicleIcon(f.mode)" />
+            {{ display(c.vehicles[i].name, t) }} · {{ c.vehicles[i].kg }} kg ×
             {{ c.vehicles[i].trips }}</b
           >
           <div class="fields">
@@ -236,12 +249,13 @@ function addVendor() {
             /></label>
           </div>
           <label class="toggle"
-            ><input type="checkbox" v-model="f.cold" />{{
+            ><input type="checkbox" v-model="f.cold" /><Snowflake />{{
               t("Vehículo refrigerado", "Refrigerated vehicle")
             }}</label
           >
         </div>
         <h3>
+          <Snowflake />
           {{
             t(
               "Productos que requieren refrigeración",
@@ -400,7 +414,10 @@ function addVendor() {
     font-size: 16px;
   }
   .segments button {
-    font-size: 12px;
+    flex-direction: column;
+    gap: 4px;
+    min-height: 52px;
+    font-size: clamp(11px, 3.2vw, 12px);
   }
 }
 </style>

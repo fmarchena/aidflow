@@ -6,6 +6,10 @@ A bilingual training simulator and private operations workspace for community re
 
 ## Field operations and external conditions
 
+An administrator approves new accounts manually. Users set a private password at first sign-in and can enroll a TOTP authenticator under **Security**. Keep recovery codes separate from the phone. See [accounts](docs/usuarios.md) and [encrypted backups](infra/README.md#encrypted-recovery).
+
+In **Field → Network → Road reports**, submit a delay or closure with a short lifetime. A different authorized reviewer must verify it before a city-level summary can reach a linked exercise. Independent earthquake catalogs are grouped to avoid duplicate effects. [Coverage and caveats](feeds/README.md) explain the limits of each source.
+
 Open **Field** or visit `#campo` to sign in. A coordinator can start an empty, persistent operation, assign a team, register supply hubs and delivery sites, and track each shipment through reservation, departure, arrival and acceptance. The nine roles are enforced by the API. See [first login and accounts](docs/usuarios.md), [field operations](docs/campo.md) and [consented GPS sharing](docs/gps.md). The public exercise runs without an account. Its invitation links grant no access to the field workspace.
 
 In **Strategy**, expand the external conditions panel and select **Link to exercise**. Fresh observations can change travel times and trigger nearby scenarios. The separate [collector](feeds/README.md) uses public city coordinates. Provider status, location coverage and age are shown in the application. Real operations use these observations for context. Field crews confirm each movement themselves.

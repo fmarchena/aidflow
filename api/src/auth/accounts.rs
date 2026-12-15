@@ -10,6 +10,8 @@ pub(super) struct Record {
     active: bool,
     revision: i32,
     force_change: bool,
+    approved: bool,
+    mfa: bool,
     locked: bool,
     expired: bool,
     last_login: i64,
@@ -88,12 +90,16 @@ async fn editing(tx: &mut Transaction<'_>, r: &Request, actor: &User) -> laravel
     db::query!(
         tx,
         "SELECT 1 FROM aidflow_users WHERE username={actor.username} AND active
-        AND NOT force_change AND role='admin' FOR UPDATE"
+        AND approved AND NOT force_change AND role='admin' FOR UPDATE"
     )
     .select_one()
     .await?
     .or_abort(403)?;
-    current(tx, r, &actor.id).await
+    current(tx, r, &actor.id).await?;
+    let hash = key(r)?;
+    db::query!(tx,"SELECT 1 FROM aidflow_sessions WHERE token_hash={hash} AND created_at>now()-interval '10 minutes'")
+        .select_one().await?.or_abort(412)?;
+    Ok(())
 }
 
 async fn target(
@@ -119,7 +125,7 @@ async fn target(
 
 pub(super) async fn users(r: Request) -> laravel::Result<Json<Vec<Record>>> {
     admin(&r).await?;
-    let rows=db::query!("SELECT u.id::text AS id,u.username,u.role,u.revision,u.active,u.force_change,
+    let rows=db::query!("SELECT u.id::text AS id,u.username,u.role,u.revision,u.active,u.approved,u.force_change,u.mfa_seed IS NOT NULL AS mfa,
         COALESCE(u.locked_until>now(),false) AS locked,
         COALESCE(u.temporary_until<=now(),false) AS expired,
         COALESCE((extract(epoch FROM u.last_login)*1000)::bigint,0) AS last_login,
@@ -131,6 +137,8 @@ pub(super) async fn users(r: Request) -> laravel::Result<Json<Vec<Record>>> {
         out.push(Record {
             user: User::from_row(&row)?,
             active: row.try_get("active")?,
+            approved: row.try_get("approved")?,
+            mfa: row.try_get("mfa")?,
             revision: row.try_get("revision")?,
             force_change: row.try_get("force_change")?,
             locked: row.try_get("locked")?,
@@ -179,8 +187,8 @@ pub(super) async fn create(r: Request) -> laravel::Result<Json<Issued>> {
     editing(&mut tx, &r, &actor).await?;
     let row = db::query!(
         tx,
-        "INSERT INTO aidflow_users(username,role,salt,verifier)
-        VALUES ({name},{input.role},{salt},{verifier}) ON CONFLICT (username) DO NOTHING
+        "INSERT INTO aidflow_users(username,role,salt,verifier,approved)
+        VALUES ({name},{input.role},{salt},{verifier},false) ON CONFLICT (username) DO NOTHING
         RETURNING id::text AS id,username,role"
     )
     .insert_returning()
@@ -260,6 +268,23 @@ pub(super) async fn revoke(r: Request) -> laravel::Result<Json<bool>> {
     .await?;
     invalidate(&mut tx, &id).await?;
     audit(&mut tx, "revoke", &actor.id, &id, "").await?;
+    tx.commit().await?;
+    Ok(Json(true))
+}
+
+pub(super) async fn activate(r: Request) -> laravel::Result<Json<bool>> {
+    let actor = admin(&r).await?;
+    let input: Target = read(&r)?;
+    let id = input.id.to_string();
+    let mut tx = db::begin().await?;
+    target(&mut tx, &r, &actor, &id, input.revision).await?;
+    // Approval permits team assignment. Only the owner can clear force_change.
+    let row=db::query!(tx,"UPDATE aidflow_users SET approved=true,revision=revision+1,changed_at=now()
+        WHERE id={id}::text::uuid AND active AND NOT approved AND force_change AND temporary_until>now()
+        RETURNING role").update_returning().await?.or_abort(409)?;
+    let role: String = row.try_get("role")?;
+    invalidate(&mut tx, &id).await?;
+    audit(&mut tx, "activate", &actor.id, &id, &role).await?;
     tx.commit().await?;
     Ok(Json(true))
 }

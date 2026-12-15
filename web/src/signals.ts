@@ -5,6 +5,8 @@ import type { City } from "./transport";
 export const providers = {
   open_meteo: ["Open-Meteo", "https://open-meteo.com/"],
   gdacs: ["GDACS", "https://www.gdacs.org/"],
+  emsc: ["EMSC-CSEM", "https://www.seismicportal.eu/"],
+  geofon: ["GEOFON", "https://geofon.gfz.de/"],
   usgs: ["USGS", "https://earthquake.usgs.gov/"],
   cbp: ["CBP", "https://bwt.cbp.gov/"],
   tomtom: ["TomTom", "https://www.tomtom.com/traffic-index/"],
@@ -30,6 +32,7 @@ type Alert = {
   mag: number | null;
   title?: string;
   url?: string;
+  group?: string;
 };
 type Border = { id: string; place: number; title: string; delay: number };
 type Flow = {
@@ -43,17 +46,20 @@ type Data = {
   open_meteo: Weather;
   gdacs: Alert;
   usgs: Alert;
+  emsc: Alert;
+  geofon: Alert;
   cbp: Border;
   tomtom: Flow;
+  community: { place: number; minutes: number; closed: boolean };
 };
-type Entry<K extends Provider> = {
+type Entry<K extends keyof Data> = {
   source: K;
   key: string;
   fetched: number;
   until: number;
   data: Data[K] & { at: number };
 };
-export type Signal = { [K in Provider]: Entry<K> }[Provider];
+export type Signal = { [K in keyof Data]: Entry<K> }[keyof Data];
 export type Feed = {
   now: number;
   sources: {
@@ -82,7 +88,7 @@ export async function fetchSignals(signal: AbortSignal): Promise<Feed> {
   feed.rows = feed.rows.filter(
     (r) =>
       r?.data &&
-      sources.includes(r.source) &&
+      (r.source === "community" || sources.includes(r.source)) &&
       Number.isFinite(r.until) &&
       Number.isFinite(r.data.at),
   );
@@ -90,9 +96,23 @@ export async function fetchSignals(signal: AbortSignal): Promise<Feed> {
 }
 
 // Only allow an official destination for the exact alert being displayed.
-export function alertLink(row: Entry<"gdacs" | "usgs">) {
+type Report = Entry<"gdacs" | "usgs" | "emsc" | "geofon">;
+export function alertLink(row: Report) {
   const { id, kind, url } = row.data;
   if (!url || !id || id !== row.key || !url.startsWith("https://")) return;
+  if (
+    row.source === "emsc" &&
+    /^[0-9]{1,32}$/.test(id) &&
+    url ===
+      "https://www.emsc-csem.org/Earthquake_information/earthquake.php?id=" + id
+  )
+    return url;
+  if (
+    row.source === "geofon" &&
+    /^[a-zA-Z0-9]{1,32}$/.test(id) &&
+    url === "https://geofon.gfz.de/eqinfo/event.php?id=" + id
+  )
+    return url;
   if (
     row.source === "usgs" &&
     /^[a-zA-Z0-9]{1,32}$/.test(id) &&
@@ -111,6 +131,32 @@ export function alertLink(row: Entry<"gdacs" | "usgs">) {
         id.slice(2)
   )
     return url;
+}
+
+// The API chooses a reference estimate. Always keep the original links and
+// magnitudes, including while a primary reading expires between two polls.
+export function reports(rows: Signal[], city: City) {
+  const groups = new Map<string, Report[]>();
+  for (const r of rows) {
+    if (
+      r.source !== "gdacs" &&
+      r.source !== "usgs" &&
+      r.source !== "emsc" &&
+      r.source !== "geofon"
+    )
+      continue;
+    const key = r.data.group ?? r.source + ":" + r.key;
+    const group = groups.get(key) ?? [];
+    if (!r.data.group) group.unshift(r);
+    else group.push(r);
+    groups.set(key, group);
+  }
+  return Array.from(groups.values(), ([primary, ...others]) => ({
+    ...primary,
+    km: distance(city, primary.data),
+    href: alertLink(primary),
+    others: others.map((other) => ({ ...other, href: alertLink(other) })),
+  })).sort((a, b) => a.km - b.km);
 }
 
 export function distance(city: City, point: { lat: number; lon: number }) {

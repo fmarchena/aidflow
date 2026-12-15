@@ -1,5 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import {
+  Boxes,
+  PackagePlus,
+  Warehouse,
+  PackageOpen,
+  ListPlus,
+  MapPin,
+  MapPinCheck,
+  Snowflake,
+  CalendarClock,
+  CalendarX2,
+  Plus,
+  ChevronDown,
+} from "lucide-vue-next";
 import { useAuth } from "./auth";
 import type { Detail } from "./field";
 import { panamaToday } from "./field";
@@ -137,7 +151,10 @@ async function need() {
   <div class="stack">
     <details class="panel" v-if="canStock" :open="!board.items.length">
       <summary>
-        {{ t("Añadir insumo al catálogo", "Add a supply to the catalog") }}
+        <ListPlus /><span>{{
+          t("Añadir insumo al catálogo", "Add a supply to the catalog")
+        }}</span
+        ><ChevronDown />
       </summary>
       <form class="block pick" @submit.prevent="add">
         <label
@@ -164,12 +181,12 @@ async function need() {
             v-model.number="grams"
         /></label>
         <label class="ice"
-          ><input type="checkbox" v-model="cold" />{{
+          ><input type="checkbox" v-model="cold" /><Snowflake />{{
             t("Cadena de frío", "Cold chain")
           }}</label
         >
         <button class="primary" :disabled="busy">
-          {{ t("Registrar insumo", "Save supply") }}
+          <Plus />{{ t("Registrar insumo", "Save supply") }}
         </button>
       </form>
     </details>
@@ -199,7 +216,8 @@ async function need() {
           :aria-pressed="hub === h.id"
           @click="hub = h.id"
         >
-          {{ h.name }} <b>{{ amount(h.id) }} {{ product.unit }}</b>
+          <Warehouse class="entry-symbol" /><span>{{ h.name }}</span>
+          <b>{{ amount(h.id) }} {{ product.unit }}</b>
         </button>
       </div>
     </div>
@@ -213,7 +231,7 @@ async function need() {
     </p>
     <div class="field-columns equal" v-if="product">
       <article class="panel block">
-        <h2>{{ t("Inventario por lote", "Stock by lot") }}</h2>
+        <h2><Boxes />{{ t("Inventario por lote", "Stock by lot") }}</h2>
         <p v-if="!hubs.length">
           {{
             t(
@@ -237,7 +255,16 @@ async function need() {
             :key="l.code"
             :class="{ expired: l.expires && l.expires < today }"
           >
-            <span
+            <component
+              class="entry-symbol"
+              :is="
+                l.expires
+                  ? l.expires < today
+                    ? CalendarX2
+                    : CalendarClock
+                  : PackageOpen
+              "
+            /><span
               ><b>{{ l.code }}</b
               ><small>{{
                 l.expires
@@ -277,13 +304,13 @@ async function need() {
                 v-model="expires"
             /></label>
             <button class="primary" :disabled="busy">
-              {{ t("Registrar entrada", "Record intake") }}
+              <PackagePlus />{{ t("Registrar entrada", "Record intake") }}
             </button>
           </form>
         </template>
       </article>
       <article class="panel block">
-        <h2>{{ t("Necesidades por destino", "Demand by site") }}</h2>
+        <h2><MapPin />{{ t("Necesidades por destino", "Demand by site") }}</h2>
         <p v-if="!destinations.length">
           {{
             t(
@@ -299,7 +326,7 @@ async function need() {
           @click="site = n.site"
           :aria-pressed="site === n.site"
         >
-          <span
+          <MapPin class="entry-symbol" /><span
             ><b>{{ destinations.find((x) => x.id === n.site)?.name }}</b
             ><small
               >{{ n.served }} / {{ n.qty }} {{ product.unit }} ·
@@ -342,7 +369,7 @@ async function need() {
             }}
           </p>
           <button class="primary" :disabled="busy">
-            {{ t("Guardar necesidad", "Save demand") }}
+            <MapPinCheck />{{ t("Guardar necesidad", "Save demand") }}
           </button>
         </form>
       </article>
@@ -350,8 +377,21 @@ async function need() {
   </div>
 </template>
 <style scoped>
+summary::-webkit-details-marker {
+  display: none;
+}
+summary > span {
+  flex: 1;
+}
+details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
 summary {
-  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  padding: 16px;
   color: var(--teal);
   cursor: pointer;
   font-weight: 700;
@@ -361,6 +401,7 @@ summary {
   gap: 8px;
   grid-template-columns: repeat(auto-fill, minmax(min(215px, 100%), 1fr));
 }
+.field .expired .entry-symbol,
 .field .expired,
 .field .expired small {
   color: #99372d;

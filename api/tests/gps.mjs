@@ -31,6 +31,7 @@ async function account(role) {
     { role, username },
     admin,
   );
+  await post("/auth/activate", { id: user.id, revision: 0 }, admin);
   const first = await post("/auth/login", {
     username,
     password: temporary_password,

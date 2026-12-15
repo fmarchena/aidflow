@@ -7,10 +7,11 @@ import {
   MapPin,
   PackagePlus,
   Route,
-  Truck,
+  Snowflake,
   UserPlus,
   X,
 } from "lucide-vue-next";
+import { vehicleIcon } from "./fleetIcons";
 import CityPicker from "./CityPicker.vue";
 import { dayLabel, display, type T } from "./scenario";
 import { cities, cityIds, originPA } from "./transport";
@@ -49,7 +50,9 @@ const icons = {
   access: Route,
   donate: PackagePlus,
   need: ClipboardPlus,
-  fleet: Truck,
+  get fleet() {
+    return vehicleIcon(kind.value);
+  },
   join: UserPlus,
 };
 const dialog = ref<HTMLDialogElement>();
@@ -579,7 +582,11 @@ function apply() {
             </label>
           </div>
           <label class="check"
-            ><input type="checkbox" name="cold" v-model="vehicle.cold" />{{
+            ><input
+              type="checkbox"
+              name="cold"
+              v-model="vehicle.cold"
+            /><Snowflake />{{
               t("Vehículo refrigerado", "Refrigerated vehicle")
             }}</label
           >

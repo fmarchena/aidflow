@@ -4,7 +4,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  MapPin,
   Radio,
   RefreshCw,
   ShieldCheck,
@@ -26,12 +25,13 @@ import {
   type Track,
 } from "./gps";
 import type { T } from "./scenario";
+import { vehicleIcon } from "./fleetIcons";
 import GpsMap from "./GpsMap.vue";
 
 const props = defineProps<{
   t: T;
   op: string;
-  vehicles: { id: string; name: string }[];
+  vehicles: { id: string; name: string; kind?: string }[];
   crew: {
     id: string;
     username: string;
@@ -70,6 +70,7 @@ const freeVehicles = computed(() =>
 const username = (id: string) =>
   props.crew.find((c) => c.id === id)?.username ??
   t("Personal de campo", "Field staff");
+const kind = (id: string) => props.vehicles.find((v) => v.id === id)?.kind;
 const name = (id: string) =>
   props.vehicles.find((v) => v.id === id)?.name ?? t("Vehículo", "Vehicle");
 const selected = ref("");
@@ -487,14 +488,19 @@ onUnmounted(() => {
               :aria-pressed="g.id === chosen?.id"
               @click="selected = g.id"
             >
-              <span>{{ name(g.vehicle) }}</span><small>{{
-                trackLabel(g, current, t)
-              }}</small>
+              <span
+                ><component :is="vehicleIcon(kind(g.vehicle))" />
+                {{ name(g.vehicle) }}</span
+              ><small>{{ trackLabel(g, current, t) }}</small>
             </button>
           </div>
           <template v-if="chosen">
             <div class="gps-detail">
-              <h3><MapPin />{{ name(chosen.vehicle) }}</h3>
+              <h3>
+                <component :is="vehicleIcon(kind(chosen.vehicle))" />{{
+                  name(chosen.vehicle)
+                }}
+              </h3>
               <p>
                 {{ username(chosen.actor) }} · {{ sourceLabel(chosen.source, t)
                 }}<template v-if="chosen.device">
@@ -648,6 +654,7 @@ onUnmounted(() => {
           :now="current"
           :selected="chosen?.id ?? ''"
           :vehicle="name"
+          :kind="kind"
           @select="selected = $event"
         />
       </div>
@@ -777,6 +784,11 @@ input,
   background: var(--pale);
   border-left-color: var(--teal);
   color: var(--dark);
+}
+.picker button svg {
+  vertical-align: middle;
+  color: var(--dark);
+  margin-right: 4px;
 }
 .picker button:focus-visible {
   outline-offset: -3px;

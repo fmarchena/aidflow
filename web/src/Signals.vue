@@ -15,8 +15,7 @@ import { cities, originPA } from "./transport";
 import type { T } from "./scenario";
 import type { Live, Command } from "./live";
 import {
-  alertLink,
-  distance,
+  reports,
   eventName,
   fetchSignals,
   providers,
@@ -106,7 +105,10 @@ function date(at: number) {
 }
 const fmt = (n: number) =>
   n.toLocaleString(t("es-PA", "en-US"), { maximumFractionDigits: 2 });
-const sourceName = (s: string) => providers[s as Provider]?.[0] ?? s;
+const sourceName = (s: string) =>
+  s === "community"
+    ? t("Reporte vial confirmado", "Confirmed road report")
+    : (providers[s as Provider]?.[0] ?? s);
 const current = computed(() =>
   (feed.value?.rows ?? []).filter((r) => r.until > now.value),
 );
@@ -125,20 +127,20 @@ const traffic = computed(() =>
 const flow = computed(() =>
   traffic.value.find((d) => d.place === selected.value),
 );
+const confirmed = computed(() =>
+  current.value.flatMap((r) =>
+    r.source === "community" && cities[r.data.place] ? [r.data] : [],
+  ),
+);
+const report = computed(() =>
+  confirmed.value.find((r) => r.place === selected.value),
+);
 const waits = computed(() =>
   current.value.flatMap((r) =>
     r.source === "cbp" && cities[r.data.place] ? [r.data] : [],
   ),
 );
-const warnings = computed(() =>
-  current.value
-    .flatMap((r) =>
-      r.source === "gdacs" || r.source === "usgs"
-        ? [{ ...r, km: distance(city.value, r.data), href: alertLink(r) }]
-        : [],
-    )
-    .sort((a, b) => a.km - b.km),
-);
+const warnings = computed(() => reports(current.value, city.value));
 const weatherCount = computed(
   () => network.value.filter((i) => climate.value.has(i)).length,
 );
@@ -146,7 +148,9 @@ const coverage = computed(
   () => weatherCount.value + "/" + network.value.length,
 );
 const alertStatus = computed(() =>
-  ["gdacs", "usgs"].some((k) => states.value.some((r) => r.key === k && r.ok)),
+  ["gdacs", "usgs", "emsc", "geofon"].some((k) =>
+    states.value.some((r) => r.key === k && r.ok),
+  ),
 );
 const states = computed(() =>
   sources.map((key) => {
@@ -340,6 +344,42 @@ async function toggle(enabled: boolean) {
             >
           </p>
           <h3><CarFront />{{ t("Tránsito local", "Local traffic") }}</h3>
+          <div v-if="report" class="confirmed">
+            <b>{{ sourceName("community") }}</b> · {{ date(report.at) }} ({{
+              age(report.at)
+            }})
+            <p>
+              {{
+                report.closed
+                  ? t("Cierre informado", "Closure reported")
+                  : t("Demora informada", "Reported delay")
+              }}
+              <template v-if="report.minutes">
+                · {{ report.minutes }} min</template
+              >
+              <template v-if="s && report.closed && report.minutes < 30">
+                ·
+                {{
+                  t(
+                    "Al vincular el ejercicio se simulan 30 min de espera.",
+                    "30 min wait when linked to the exercise.",
+                  )
+                }}</template
+              >
+            </p>
+          </div>
+          <div v-if="confirmed.length" class="places">
+            <button
+              v-for="r in confirmed"
+              :key="r.place"
+              type="button"
+              :aria-pressed="selected === r.place"
+              @click="selected = r.place"
+            >
+              {{ cities[r.place].name }} ·
+              {{ r.closed ? t("cierre", "closed") : r.minutes + " min" }}
+            </button>
+          </div>
           <p v-if="flow">
             <b>{{
               flow.closed
@@ -426,6 +466,26 @@ async function toggle(enabled: boolean) {
                   <template v-else>{{ sourceName(entry.source) }}</template>
                 </span>
               </div>
+              <div v-if="entry.others.length" class="related">
+                <span>{{ t("Posibles coincidencias", "Likely matches") }}</span>
+                <span
+                  v-for="other in entry.others"
+                  :key="other.source + other.key"
+                >
+                  <a
+                    v-if="other.href"
+                    :href="other.href"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {{ sourceName(other.source) }}<ExternalLink />
+                  </a>
+                  <template v-else>{{ sourceName(other.source) }}</template>
+                  <template v-if="other.data.mag != null">
+                    M {{ fmt(other.data.mag) }}</template
+                  >
+                </span>
+              </div>
             </li>
           </ul>
           <p class="blank" v-else>
@@ -440,6 +500,29 @@ async function toggle(enabled: boolean) {
                     "No current alert sources.",
                   )
             }}
+          </p>
+          <p class="meta">
+            {{ t("Datos sísmicos adaptados de", "Seismic data adapted from") }}
+            <a
+              :href="providers.emsc[1]"
+              target="_blank"
+              rel="noopener noreferrer"
+              >EMSC-CSEM SeismicPortal</a
+            >
+            {{ t("y", "and") }}
+            <a
+              :href="providers.geofon[1]"
+              target="_blank"
+              rel="noopener noreferrer"
+              >GEOFON (GFZ, GEVN)</a
+            >
+            ·
+            <a
+              href="https://creativecommons.org/licenses/by/4.0/"
+              target="_blank"
+              rel="noopener noreferrer"
+              >CC BY 4.0</a
+            >
           </p>
           <details class="crossings">
             <summary>
@@ -699,7 +782,7 @@ details[open] > summary > .fold {
 }
 .synopsis,
 .meta,
-.reports .pair:last-child,
+.reports .pair:not(:first-child),
 .sources,
 small {
   font-weight: 450;
@@ -830,6 +913,9 @@ li + li,
 .sources {
   border-top: 1px solid var(--line);
 }
+.reports {
+  max-height: 355px;
+}
 .reports p {
   margin: 4px 0;
 }
@@ -879,8 +965,30 @@ li + li,
   border-radius: 6px;
   color: var(--dark);
 }
+.related {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 6px;
+}
+.related svg:not(.terrain) {
+  width: 13px;
+  height: 13px;
+}
+.confirmed {
+  border-left: 3px solid #c48625;
+  background: #fff5e3;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  color: #674200;
+}
+.local .places {
+  margin-bottom: 8px;
+}
 .sources {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   margin: 16px 0 0;
   max-height: none;
   overflow: visible;

@@ -26,9 +26,12 @@ jobs:
           node-version: 24
       - name: Test regional feeds with synthetic data
         run: python3 -B -m unittest discover -s feeds
-      - name: Build web
-        working-directory: web
-        run: npm ci && npm run build
+      - name: Build a standalone Amplify frontend and check initial transfer size
+        run: |
+          set -eu
+          python3 -B tools/stage_amplify.py "$RUNNER_TEMP/aidflow-web"
+          (cd "$RUNNER_TEMP/aidflow-web" && npm ci && npm run build)
+          python3 -B tools/web_budget.py "$RUNNER_TEMP/aidflow-web/dist"
       - name: Test API
         working-directory: api
         env:

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import {
+  Wallet,
   Download,
   Truck,
   ShoppingCart,
@@ -12,6 +13,7 @@ import {
   X,
   Boxes,
 } from "lucide-vue-next";
+import { vehicleIcon } from "./fleetIcons";
 import type { T } from "./scenario";
 import { display, dayLabel, sum } from "./scenario";
 import {
@@ -160,21 +162,25 @@ const titles = computed<Record<string, string>>(() => ({
   <div v-else class="logistics">
     <section class="panel ledger">
       <div>
-        <small>{{ t("Presupuesto libre", "Available budget") }} · USD</small
+        <small
+          ><Wallet /> {{ t("Presupuesto libre", "Available budget") }} ·
+          USD</small
         ><strong>{{ usd(balance) }}</strong>
       </div>
       <div>
-        <small>{{ t("Compras", "Orders") }}</small
+        <small><ShoppingCart /> {{ t("Compras", "Orders") }}</small
         ><strong>{{
           usd(sum(ledger.orders.map((o) => (o.canceled ? 0 : o.cents))))
         }}</strong>
       </div>
       <div>
-        <small>{{ t("Transporte", "Freight") }}</small
+        <small><Truck /> {{ t("Transporte", "Freight") }}</small
         ><strong>{{ usd(totalCost(allLegs)) }}</strong>
       </div>
       <div>
-        <small>{{ t("Entregas cerradas", "Closed deliveries") }}</small
+        <small
+          ><PackageCheck />
+          {{ t("Entregas cerradas", "Closed deliveries") }}</small
         ><strong
           >{{ allLegs.filter((l) => l.done).length }} /
           {{ allLegs.length }}</strong
@@ -234,6 +240,7 @@ const titles = computed<Record<string, string>>(() => ({
                 "
                 >{{ state.config.communities[l.site].name }} · </template
               >{{ shipment(l.site) }} ·
+              <component :is="vehicleIcon(net.fleet[vehicle(l.site)].mode)" />
               {{ modes(t)[net.fleet[vehicle(l.site)].mode] }}
             </p>
             <p>
@@ -362,8 +369,10 @@ const titles = computed<Record<string, string>>(() => ({
             </p>
           </div>
           <div class="day">
-            <span>{{ dayLabel(state.day, t) }}</span
-            ><button class="text" @click="emit('go', 0)">
+            <span>{{ dayLabel(state.day, t) }}</span><button
+              class="text"
+              @click="emit('go', 0)"
+            >
               {{ t("Ver calendario", "View calendar") }}<ArrowRight />
             </button>
           </div>
@@ -571,6 +580,17 @@ const titles = computed<Record<string, string>>(() => ({
     sans-serif;
   letter-spacing: -0.04em;
   margin-top: 5px;
+}
+.ledger > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.ledger small svg {
+  color: var(--teal);
+  height: 16px;
+  width: 16px;
+  margin-right: 3px;
 }
 .ledger small {
   color: var(--muted);

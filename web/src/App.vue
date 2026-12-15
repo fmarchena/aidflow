@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { view } from "./lazy";
 import { computed, ref, watch } from "vue";
 import {
   LayoutDashboard,
@@ -39,13 +40,13 @@ import {
 } from "lucide-vue-next";
 import { useOperation } from "./useOperation";
 import Strategy from "./Strategy.vue";
-import GeoMap from "./Terrain.vue";
-import Logistics from "./Logistics.vue";
-import RouteTable from "./RouteTable.vue";
+const GeoMap = view(() => import("./Terrain.vue"));
+const Logistics = view(() => import("./Logistics.vue"));
+const RouteTable = view(() => import("./RouteTable.vue"));
 import { reason, inbound, cities, totalCost, usd, openRun } from "./transport";
 import type { Action, Log } from "./api";
-import Availability from "./Availability.vue";
-import Catalogs from "./Catalogs.vue";
+const Availability = view(() => import("./Availability.vue"));
+const Catalogs = view(() => import("./Catalogs.vue"));
 import {
   display,
   dayLabel,
@@ -515,9 +516,9 @@ const metrics = computed(
   <header>
     <div class="wrap top">
       <a href="/" class="brand" @click.prevent="tab = 0"
-        ><img src="/mark.svg" alt="" />AidFlow</a
+        ><img src="/mark.svg" alt="" width="36" height="36" />AidFlow</a
       >
-      <nav>
+      <nav class="sim-tabs" :aria-label="t('Simulador', 'Simulator')">
         <button
           v-for="(n, i) in [
             t('Operaciones', 'Operations'),
@@ -547,6 +548,7 @@ const metrics = computed(
         </a>
         <button
           class="plain"
+          :aria-label="t('Cambiar a inglés', 'Switch to Spanish')"
           @click="en = !en"
           :title="t('Cambiar a inglés', 'Switch to Spanish')"
         >
@@ -587,10 +589,6 @@ const metrics = computed(
       />
       <div v-else class="page-title">
         <div>
-          <div class="eyebrow">
-            <FlaskConical /> {{ t("Simulador", "Simulator") }} <span>·</span>
-            {{ t("Datos ficticios", "Fictional data") }}
-          </div>
           <h1>
             {{
               tab === 3
@@ -602,6 +600,10 @@ const metrics = computed(
                     : t("Centro de operaciones", "Operations center")
             }}
           </h1>
+          <div class="eyebrow">
+            <FlaskConical /> {{ t("Simulador", "Simulator") }} <span>·</span>
+            {{ t("Datos ficticios", "Fictional data") }}
+          </div>
         </div>
         <div class="buttons" v-if="tab !== 2">
           <button class="secondary" @click="open('reset')">
@@ -1472,36 +1474,6 @@ const metrics = computed(
     gap: 10px;
   }
 }
-@media (min-width: 761px) and (max-width: 880px) {
-  .top {
-    gap: 1%;
-  }
-  .top nav {
-    gap: 10px;
-  }
-  .top .tools {
-    gap: 5px;
-  }
-  .top .brand {
-    font-size: 22px;
-  }
-  .field-link {
-    padding-inline: 8px;
-  }
-}
-@media (max-width: 370px) {
-  .field-link {
-    font-size: 12px;
-    padding-inline: 7px;
-    gap: 4px;
-  }
-  .field-link svg:not(.terrain) {
-    display: none;
-  }
-  .top .tools {
-    gap: 2px;
-  }
-}
 .map-summary {
   display: flex;
   align-items: center;
@@ -1511,66 +1483,88 @@ const metrics = computed(
   font-size: 12px;
   padding: 14px 18px 0;
 }
-@media (max-width: 990px) {
-  nav {
-    gap: 13px;
-  }
-  .top {
-    gap: 2%;
-  }
-  nav button {
-    font-size: 12px;
-    gap: 5px;
-  }
+/* The simulator keeps all five destinations and their names visible. */
+.top .tools > * {
+  min-height: 38px;
 }
-@media (max-width: 760px) {
-  nav button svg {
-    display: none;
-  }
-  .tools {
-    gap: 4px;
-  }
-  .top {
-    gap: 8px;
-  }
-  nav {
-    gap: 10px;
-  }
+.top .tools .icon {
+  width: 38px;
 }
-@media (max-width: 675px) {
+.top .brand img {
+  height: auto;
+}
+.sim-tabs button {
+  gap: 6px;
+}
+.sim-tabs button[aria-pressed="true"] {
+  font-weight: 750;
+}
+.sim-tabs button:focus-visible {
+  outline-offset: -3px;
+  border-radius: 6px;
+}
+@media (max-width: 1100px) {
   .top {
     flex-wrap: wrap;
     gap: 0;
     height: auto;
   }
-  .brand,
-  .tools {
-    height: 52px;
+  .top > .brand,
+  .top > .tools {
+    height: 54px;
   }
-  nav {
+  .top .sim-tabs {
     order: 3;
-    justify-content: space-between;
     width: 100%;
-    height: 42px;
-    gap: 3px;
+    height: 46px;
+    justify-content: space-between;
+    gap: 0;
+    flex-wrap: nowrap;
+  }
+  .sim-tabs button {
+    height: 100%;
+    width: auto;
+    font-size: 13px;
+    flex: 1 0 auto;
   }
 }
-@media (max-width: 344px) {
-  .top nav {
-    height: auto;
-    justify-content: space-around;
-    flex-wrap: wrap;
-    padding-bottom: 4px;
+@media (max-width: 670px) {
+  .top .sim-tabs {
+    height: 54px;
   }
-  .top nav button {
-    height: 36px;
+  .top .sim-tabs button {
+    flex-direction: column;
+    gap: 4px;
+    font-size: clamp(10px, 2.95vw, 12px);
+    letter-spacing: -0.02em;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .top .sim-tabs svg {
+    width: 19px;
+    height: 19px;
+  }
+  .top .tools {
+    gap: 6px;
+  }
+}
+@media (max-width: 380px) {
+  .top .tools {
+    gap: 2px;
+  }
+  .top .tools > * {
+    gap: 4px;
     font-size: 12px;
   }
-}
-@media (max-width: 370px) {
-  nav button {
-    font-size: 11px;
-    letter-spacing: -0.03em;
+  .field-link {
+    padding-inline: 7px;
+  }
+  .top .brand {
+    font-size: 21px;
+    gap: 5px;
+  }
+  .top .brand img {
+    width: 30px;
   }
 }
 

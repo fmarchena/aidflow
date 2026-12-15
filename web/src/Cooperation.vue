@@ -566,7 +566,8 @@ summary,
 }
 summary {
   list-style: none;
-  padding: 11px 16px;
+  position: relative;
+  padding: 11px 44px 11px 16px;
   cursor: pointer;
   font-size: 13px;
 }
@@ -586,6 +587,10 @@ summary:focus-visible {
 .quiet,
 p {
   color: var(--muted);
+}
+.chevron {
+  position: absolute;
+  right: 14px;
 }
 .coop[open] .chevron {
   transform: rotate(180deg);
@@ -730,8 +735,12 @@ li {
 }
 @media (max-width: 560px) {
   summary {
-    padding: 10px;
+    padding: 10px 36px 10px 10px;
     gap: 6px;
+  }
+  .chevron {
+    right: 10px;
+    top: 10px;
   }
   .quiet {
     order: 4;

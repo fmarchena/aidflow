@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { view } from "./lazy";
 import { ref, computed, watch, nextTick } from "vue";
 import {
   Radar,
@@ -19,9 +20,9 @@ import Incidents, {
   nextPhase,
   transitionAt,
 } from "./Incidents.vue";
-import Care from "./Care.vue";
-import LoadingBay from "./LoadingBay.vue";
-import FleetOps from "./FleetOps.vue";
+const Care = view(() => import("./Care.vue"));
+const LoadingBay = view(() => import("./LoadingBay.vue"));
+const FleetOps = view(() => import("./FleetOps.vue"));
 import { duration, clock, problem } from "./liveClock";
 import { display, type T } from "./scenario";
 import { usd } from "./transport";
@@ -602,12 +603,17 @@ const liveProps = computed(() => ({
   flex-wrap: wrap;
 }
 .stations {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  align-items: stretch;
   gap: 6px;
 }
 .stations button {
-  padding: 11px 12px;
-  flex: 1;
-  white-space: nowrap;
+  padding: 10px 6px;
+  min-height: 44px;
+  gap: 7px;
+  min-width: 0;
+  line-height: 1.25;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: white;
@@ -735,6 +741,11 @@ summary {
   color: var(--teal);
   font-weight: 600;
 }
+@media (max-width: 1120px) {
+  .stations {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 @media (max-width: 910px) {
   .exercise6,
   .form6 {
@@ -745,9 +756,12 @@ summary {
   }
 }
 @media (max-width: 600px) {
+  .stations {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .stations button {
     font-size: 12px;
-    flex: 1 1 44%;
+    gap: 4px;
     padding: 9px 4px;
   }
 

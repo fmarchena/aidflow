@@ -1,18 +1,21 @@
 <script setup lang="ts">
+import { view } from "./lazy";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   ArrowLeft,
   Globe2,
   KeyRound,
+  ShieldEllipsis,
   LogOut,
   MapPinned,
   ShieldCheck,
   UsersRound,
 } from "lucide-vue-next";
-import App from "./App.vue";
+const App = view(() => import("./App.vue"));
+const Security = view(() => import("./Security.vue"));
 import Login from "./Login.vue";
-import Users from "./Users.vue";
-import Field from "./Field.vue";
+const Users = view(() => import("./Users.vue"));
+const Field = view(() => import("./Field.vue"));
 import { roleName, useAuth } from "./auth";
 
 const { user, pending, token, logout } = useAuth();
@@ -21,7 +24,7 @@ const prefersEnglish = () =>
   (localStorage.getItem("lang") || navigator.language).slice(0, 2) !== "es";
 const en = ref(prefersEnglish());
 const t = (es: string, english: string) => (en.value ? english : es);
-const section = ref<"field" | "users" | "password">("field");
+const section = ref<"field" | "users" | "password" | "security">("field");
 const canManage = computed(
   () => user.value?.role === "admin" || user.value?.role === "auditor",
 );
@@ -132,6 +135,13 @@ onUnmounted(() => {
           >
             <KeyRound />{{ t("Contraseña", "Password") }}
           </button>
+          <button
+            type="button"
+            :aria-pressed="section === 'security'"
+            @click="section = 'security'"
+          >
+            <ShieldEllipsis />{{ t("Seguridad", "Security") }}
+          </button>
           <button type="button" @click="exit">
             <LogOut />{{ t("Salir", "Sign out") }}
           </button>
@@ -143,6 +153,7 @@ onUnmounted(() => {
         @done="section = 'field'"
       />
       <Users v-else-if="section === 'users' && canManage" :t="t" />
+      <Security v-else-if="section === 'security'" :t="t" />
       <Field v-else :t="t" />
     </main>
   </template>
@@ -234,6 +245,8 @@ onUnmounted(() => {
   }
   .access-actions {
     width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 5px;
   }
   .access-actions button {
@@ -243,11 +256,27 @@ onUnmounted(() => {
     gap: 5px;
   }
 }
+@media (max-width: 670px) {
+  .access-actions:has(button:nth-child(5)) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .access-actions button {
+    flex-direction: column;
+    padding: 8px 2px;
+    font-size: clamp(10px, 2.2vw, 12px);
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .access-actions button svg {
+    width: 18px;
+    height: 18px;
+  }
+}
 @media (max-width: 445px) {
   .access-actions button {
     flex-direction: column;
     padding: 7px 3px;
-    font-size: 11px;
+    font-size: clamp(10px, 2.8vw, 11px);
   }
   .portal-top {
     gap: 10px;
@@ -265,6 +294,32 @@ onUnmounted(() => {
   }
   .portal-top .brand img {
     width: 25px;
+  }
+}
+@media (max-width: 379px) {
+  .access-actions:has(button:nth-child(5)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+</style>
+<style>
+.load-trouble,
+.load-wait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 24px;
+  color: var(--muted);
+}
+.load-trouble span {
+  max-width: 48ch;
+}
+@media (prefers-reduced-motion: reduce) {
+  .portal-main * {
+    transition: none !important;
+    animation: none !important;
   }
 }
 </style>
