@@ -25,6 +25,8 @@ EMSC = "https://www.seismicportal.eu/fdsnws/event/1/query"
 GEOFON = "https://geofon.gfz.de/fdsnws/event/1/query"
 CBP = "https://bwt.cbp.gov/xml/bwt.xml"
 FLOW = "https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/12/json"
+# Latin American markets listed for Traffic Flow in the TomTom Maps coverage table.
+FLOW_MARKETS = ("MEX", "COL", "ARG", "BRA", "PER", "CHL", "URY")
 WEATHER = "temperature_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code"
 LIMIT = 4 * 1024 * 1024
 
@@ -285,10 +287,9 @@ def tomtom(places, now):
     key = os.getenv("TOMTOM_API_KEY")
     if not key:
         return None
-    # 4 calls every 10 min, 17,856 calls per 31-day month. A failed point is never retried here.
-    pool = [i for i, p in places.items() if p["rank"] == 0 and p["country"] in
-            ("MEX", "COL", "ARG", "BRA", "PER", "CHL", "URY", "ECU", "CRI")]
-    targets = [PANAMA[0]] + [i for k, i in enumerate(pool) if k % 3 == now//600 % 3][:3]
+    # Alternate two groups. A missing capital does not change other markets' slots.
+    capitals = {p["country"]: i for i, p in places.items() if p["rank"] == 0}
+    targets = [capitals[cc] for cc in FLOW_MARKETS[(now // 600) % 2::2] if cc in capitals]
     # Optional public catalog IDs for a deployment in another region.
     # Keep the same hard quota and never accept arbitrary coordinates.
     configured = os.getenv("AIDFLOW_TRAFFIC_PLACES", "").strip()
@@ -296,6 +297,8 @@ def tomtom(places, now):
         targets = list(dict.fromkeys(int(x) for x in configured.split(",")))
         if not 1 <= len(targets) <= 4 or any(i not in places for i in targets):
             raise ValueError("invalid traffic catalog selection")
+    if not targets:
+        return None
     rows = []
     for place in targets:
         p = places[place]

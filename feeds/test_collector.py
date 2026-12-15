@@ -167,11 +167,14 @@ class CollectorTests(unittest.TestCase):
         data = {"flowSegmentData": {"currentSpeed": 15, "freeFlowSpeed": 55, "roadClosure": False,
                                     "confidence": 0.64, "coordinates": {"coordinate": []}}}
         with patch.dict(os.environ, TOMTOM_API_KEY="fixture"), patch.object(c, "fetch", return_value=c.encode(data)) as get:
-            windows = [c.tomtom(PLACES, NOW + 600 * n) for n in range(3)]
-        self.assertEqual(get.call_count, 12)
-        self.assertLess(get.call_count * 48 * 31, 20000)
-        self.assertEqual(len({r["place"] for w in windows for r in w}), 10)
-        self.assertTrue(all(w[0]["place"] == c.PANAMA[0] for w in windows))
+            windows = [c.tomtom(PLACES, NOW + 600 * n) for n in range(4)]
+        self.assertEqual(get.call_count, 14)
+        self.assertLess(get.call_count * 36 * 31, 20000)
+        markets = [{PLACES[r["place"]]["country"] for r in w} for w in windows]
+        self.assertEqual(markets[:2], markets[2:])
+        self.assertFalse(markets[0] & markets[1])
+        self.assertEqual(markets[0] | markets[1], {"MEX", "COL", "ARG", "BRA", "PER", "CHL", "URY"})
+        self.assertLessEqual(max(map(len, windows)), 4)
         self.assertNotIn("coordinates", windows[0][0])
 
     def test_batch_limits_in_bytes_and_empty_source(self):
