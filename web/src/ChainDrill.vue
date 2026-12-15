@@ -7,6 +7,8 @@ import {
   Truck,
   Timer,
 } from "lucide-vue-next";
+import { exerciseReading } from "./telemetry";
+import type { Condition } from "./live";
 import { clock, minute } from "./handling";
 import type { Live, Command, Mission } from "./live";
 import type { T } from "./scenario";
@@ -35,6 +37,13 @@ const config = computed(() =>
 );
 const cold = computed(() => props.s.items.findIndex((i) => i.cold));
 const note = ref("");
+const conditions: Record<Condition, string> = {
+  normal: t("Estable", "Stable"),
+  warning: t("Cerca del límite", "Near limit"),
+  heat: t("Calor", "Heat"),
+  humidity: t("Humedad alta", "High humidity"),
+  offline: t("Sin señal", "Offline"),
+};
 watch(
   [base, () => JSON.stringify(site.value?.window)],
   () => {
@@ -321,6 +330,7 @@ function prepare() {
           :class="{
             bad:
               c.held ||
+              exerciseReading(j, time, t).status === 'alert' ||
               j.arrive + 60 * c.unload > j.start + 60 * c.setup.autonomy,
           }"
         >
@@ -366,12 +376,88 @@ function prepare() {
               {{ t("Simular demora +60 min", "Simulate delay +60 min") }}
             </button></template
           >
+          <div class="probe" :class="exerciseReading(j, time, t).status">
+            <strong
+              >{{ t("Sensor simulado", "Simulated sensor") }} ·
+              {{ exerciseReading(j, time, t).text }}</strong
+            >
+            <span
+              >{{ t("Rango del ejercicio", "Exercise range") }} · 2–8 °C · 30–75
+              % HR</span
+            >
+            <p v-if="exerciseReading(j, time, t).status === 'alert'">
+              {{
+                t(
+                  "Incidencia registrada. La carga quedará retenida aunque la señal se normalice.",
+                  "Incident recorded. Cargo stays on hold even after recovery.",
+                )
+              }}
+            </p>
+            <div v-if="!j.done" class="states">
+              <button
+                type="button"
+                v-for="(name, key) in conditions"
+                :key="key"
+                :data-probe="key"
+                :aria-pressed="(c.probe?.at(-1)?.reading ?? 'normal') === key"
+                class="secondary"
+                :disabled="busy || (c.probe?.length ?? 0) >= 64"
+                @click="action({ type: 'probe', trip: i, reading: key })"
+              >
+                {{ name }}
+              </button>
+            </div>
+            <small v-if="c.probe?.length">{{
+              c.probe
+                .slice(-4)
+                .map(
+                  (x) =>
+                    clock(Math.floor(x.at / 60) % 1440) +
+                    " · " +
+                    conditions[x.reading],
+                )
+                .join(" / ")
+            }}</small>
+          </div>
         </div></template
       >
     </div>
   </details>
 </template>
 <style scoped>
+.probe {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 12px;
+  background: #fff;
+  color: #155963;
+}
+.probe.alert {
+  background: #fff6ee;
+  color: #903407;
+}
+.probe.warning {
+  background: #fff5ce;
+  color: #765006;
+}
+.states {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.states button {
+  font-size: 13px;
+  min-height: 40px;
+}
+.states button[aria-pressed="true"] {
+  background: #125958;
+  color: #fff;
+}
+.probe small {
+  overflow-wrap: anywhere;
+}
 .chain {
   background: linear-gradient(110deg, #f1faff, white);
   border: 1px solid #bfdee9;

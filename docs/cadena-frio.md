@@ -32,7 +32,7 @@ Las cifras del ejercicio son ficticias. Cada vehículo puede llevar un contenedo
 
 ## Alcance y referencias
 
-Los controles de Campo utilizan declaraciones y lecturas manuales. El GPS no mide temperatura. La aplicación modela una zona térmica por punto y un producto por guía. No incluye integración de sensores, validación del embalaje, registro continuo de cámaras, calibración ni certificación sanitaria. Para material regulado, la organización responsable debe verificar los requisitos del país y la autorización del personal.
+Los controles de Campo admiten [sensores ambientales intercambiables](sensores.md) y mantienen las comprobaciones manuales de integridad y recepción. El GPS no mide temperatura. La aplicación modela una zona térmica por punto y un producto por guía. La pasarela de referencia depende de anuncios Bluetooth y conectividad. La validación del embalaje, el registro continuo certificado, la calibración y la autorización sanitaria requieren verificación independiente. Para material regulado, la organización responsable debe verificar los requisitos del país y la autorización del personal.
 
 - Para el acceso de vehículos, el flujo físico, la planificación de recepción y la documentación del despacho se consultaron las guías del Logistics Cluster sobre [selección del sitio](https://log.logcluster.org/es/seleccion-del-lugar-e-infraestructura) y [flujo de mercancías](https://log.logcluster.org/es/flujo-de-mercancias).
 - La distinción entre vehículo refrigerado y contenedor con autonomía limitada sigue las guías de [transporte activo](https://log.logcluster.org/es/transporte-activo-de-la-cadena-de-frio) y [transporte pasivo](https://log.logcluster.org/es/transporte-pasivo-de-cadena-de-frio).

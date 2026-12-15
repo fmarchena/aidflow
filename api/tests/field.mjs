@@ -439,6 +439,47 @@ const sample = { low: 30, high: 65, intact: true };
 const depart = () => ({ ...movement, id: record().id, sample });
 await act({ ...depart(), sample: undefined }, driver.token, 422);
 await act({ ...depart(), sample: { ...sample, high: 81 } }, driver.token, 422);
+const apiSensor = (path, data, token = account, status = 200) =>
+  call("/sensors/" + path, token, { op, ...data }, status);
+const assignment = {
+  kind: "vehicle",
+  target: vehicle,
+  serial: "FR-01",
+  hours: 12,
+  settings: { low: 20, high: 80, rh_low: 15, rh_high: 75, interval: 5 },
+};
+await apiSensor("bind", assignment, driver.token, 403);
+await apiSensor("bind", { ...assignment, target: randomUUID() }, account, 422);
+const unit = await apiSensor("bind", assignment);
+await apiSensor("bind", assignment, account, 409);
+const measure = (key, serial, celsius, humidity, status = 200, extra = {}) =>
+  call(
+    "/sensors/reading",
+    key,
+    {
+      serial,
+      celsius,
+      humidity,
+      at: Math.floor(Date.now() / 1000),
+      mv: 2900,
+      ...extra,
+    },
+    status,
+  );
+await act(depart(), driver.token, 422);
+const rotated = await apiSensor("rotate", { id: unit.id });
+await measure(unit.key, "FR-01", 5, 50, 401);
+await measure(rotated.key, "FR-02", 5, 50, 401);
+await measure(rotated.key, "FR-01", 5, 101, 422);
+await measure(rotated.key, "FR-01", 5, 51, 422, { at: 1 });
+await measure(rotated.key, "FR-01", 5, 51, 422, { lat: 1 });
+await measure(rotated.key, "FR-01", 5, 51);
+await measure(rotated.key, "FR-01", 6, 52, 409);
+await apiSensor("list", {}, watch.token, 403);
+assert.equal((await apiSensor("list", {}, other.token)).bindings.length, 0);
+const recordFeed = await apiSensor("list", {}, driver.token);
+assert.equal(recordFeed.bindings[0].samples[0].temp, 5000);
+assert(!JSON.stringify(recordFeed).includes(rotated.key));
 await act(depart(), driver.token);
 const abnormal = {
   type: "sample",
@@ -447,8 +488,38 @@ const abnormal = {
 };
 await act(abnormal, other.token, 403);
 await act(abnormal, driver.token);
+const box = await apiSensor("bind", {
+  ...assignment,
+  kind: "container",
+  target: record().id,
+  serial: "BOX-1",
+});
+await measure(box.key, "BOX-1", 8.005, 90);
 await act({ ...depart(), status: "arrived" }, driver.token);
-assert.deepEqual(record().control.alerts, ["range"]);
+await measure(box.key, "BOX-1", 4, 50, 401);
+assert.equal(record().control.evidence.length, 2);
+assert.equal(
+  record().control.evidence.find((x) => x.kind === "container").max_temp,
+  8005,
+);
+assert.deepEqual(record().control.alerts.sort(), [
+  "range",
+  "sensor_rh",
+  "sensor_temp",
+]);
+await apiSensor("stop", { id: unit.id });
+await measure(rotated.key, "FR-01", 5, 51, 401);
+const storage = await apiSensor("bind", {
+  ...assignment,
+  kind: "chamber",
+  target: from,
+});
+await measure(storage.key, "FR-01", 4.55, 62);
+const secondTag = await apiSensor("bind", { ...assignment, serial: "V-02" });
+await measure(secondTag.key, "V-02", 4, 57);
+console.log(
+  "PASS isolated sensor data, rotation, replay, humidity, thermal hold, reassignment and automatic container closure",
+);
 const accept = () => ({
   type: "receive",
   id: record().id,
@@ -469,8 +540,17 @@ await act(accept(), wh.token);
 await ship();
 await ship({ waybill: "QA-2" }, 200);
 await act(depart(), driver.token);
+await apiSensor("stop", { id: secondTag.id });
 await act({ ...depart(), status: "arrived", sample: undefined }, driver.token);
-assert.deepEqual(record().control.alerts, ["missing"]);
+assert.deepEqual(record().control.alerts, ["missing", "sensor_gap"]);
+assert.equal(
+  record().control.evidence.filter((e) => e.kind === "vehicle").length,
+  1,
+);
+assert.equal(
+  record().control.evidence.find((e) => e.kind === "vehicle").serial,
+  "V-02",
+);
 await act(reviewCold(false));
 await act(accept(), wh.token, 422);
 await act({ ...accept(), received: 0, note: "Retenido QA" }, wh.token);
@@ -484,6 +564,7 @@ console.log(
 assert.equal(board.revision, board.history.length);
 await act({ type: "archive" });
 await act(stock, wh.token, 409);
+await measure(storage.key, "FR-01", 4, 52, 401);
 console.log(
   "PASS field roles, scoped reads, FEFO, concurrency, manual proof, discrepancies, archive",
 );

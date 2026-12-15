@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { Warehouse } from "lucide-vue-next";
 import { vehicleIcon } from "./fleetIcons";
 import { LocateFixed, Minus, Plus, ScanLine } from "lucide-vue-next";
 import atlas from "./atlas.json";
@@ -40,7 +41,7 @@ const corridors = roads.arcs
   .join("");
 const near = computed(() => {
   const p = focus.value && lastPoint(focus.value);
-  if (!p) return "";
+  if (!p || focus.value?.fixed) return "";
   let best = 120,
     name = "";
   for (const c of citiesList) {
@@ -151,7 +152,7 @@ const markers = computed(() =>
     .map((track) => {
       const last = lastPoint(track)!;
       const position = frame.value.point(last);
-      const current = recent(track, props.now),
+      const current = track.fixed || recent(track, props.now),
         chosen = track.id === props.selected;
       let previous: Point | undefined;
       const path = track.points
@@ -168,7 +169,16 @@ const markers = computed(() =>
         track,
         chosen,
         current,
-        color: current ? (chosen ? "#006d58" : "#266f97") : "#6a747f",
+        color:
+          track.telemetry?.status === "alert"
+            ? "#ae390e"
+            : track.telemetry?.status === "warning"
+              ? "#965200"
+              : current
+                ? chosen
+                  ? "#006d58"
+                  : "#266f97"
+                : "#6a747f",
         accuracy: ((last.accuracy ?? 0) * frame.value.scale) / 111195,
       };
     })
@@ -292,16 +302,30 @@ const towns = computed(() => {
         :style="{ left: m.x + 'px', top: m.y + 'px', background: m.color }"
         :aria-pressed="m.chosen"
         :aria-label="vehicle(m.track.vehicle)"
-        :title="vehicle(m.track.vehicle)"
+        :title="
+          vehicle(m.track.vehicle) +
+          (m.track.telemetry
+            ? ' · ' +
+              m.track.telemetry.text +
+              ' · ' +
+              m.track.telemetry.description
+            : '')
+        "
         @click="emit('select', m.track.id)"
       >
-        <component :is="vehicleIcon(kind?.(m.track.vehicle))" /><span
+        <Warehouse v-if="m.track.fixed" /><component
+          v-else
+          :is="vehicleIcon(kind?.(m.track.vehicle))"
+        /><span
           v-if="m.chosen"
           :class="{ under: m.y < 85 }"
           :style="{
             left: Math.max(67 - m.x, Math.min(0, width - 67 - m.x)) + 'px',
           }"
-          >{{ vehicle(m.track.vehicle) }}</span
+          >{{ vehicle(m.track.vehicle)
+          }}<strong v-if="m.track.telemetry">{{
+            m.track.telemetry.text
+          }}</strong></span
         >
       </button>
       <div class="modes">
@@ -414,6 +438,10 @@ text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.pin span strong {
+  display: block;
+  font-size: 10px;
 }
 .pin span.under {
   top: 36px;

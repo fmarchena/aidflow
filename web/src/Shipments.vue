@@ -12,6 +12,7 @@ import {
   Snowflake,
   Truck,
 } from "lucide-vue-next";
+import { degree, rh, type Binding, type SensorStatus } from "./telemetry";
 import { roadKm } from "./paths";
 import { cities } from "./transport";
 import { distance } from "./signals";
@@ -24,6 +25,7 @@ import type { T } from "./scenario";
 const props = defineProps<{
   t: T;
   detail: Detail;
+  sensors: (Binding & SensorStatus)[];
   busy: boolean;
   change: (action: Record<string, unknown>) => Promise<boolean>;
 }>();
@@ -486,6 +488,15 @@ const invalid = computed(() => {
   );
 });
 const alerts: Record<string, string> = {
+  sensor_temp: t(
+    "Desviación de temperatura del sensor",
+    "Sensor temperature excursion",
+  ),
+  sensor_rh: t("Humedad fuera de rango", "Humidity excursion"),
+  sensor_gap: t(
+    "Medición incompleta o sensor retirado",
+    "Sensor gap or removal",
+  ),
   window: t("Llegada fuera de horario", "Outside receiving hours"),
   shelf: t("Vida útil insuficiente", "Short shelf life"),
   range: t("Temperatura fuera de rango", "Temperature excursion"),
@@ -1144,6 +1155,40 @@ function confirmReceipt() {
                   ? t("Íntegro", "Intact")
                   : t("Alterado", "Broken")
               }}</small
+            >
+            <template v-if="['reserved', 'en_route'].includes(current.status)"
+              ><small
+                v-for="s in sensors.filter(
+                  (b) =>
+                    b.status !== 'closed' &&
+                    (b.target === current?.id ||
+                      b.target === current?.vehicle ||
+                      b.target ===
+                        (current?.status === 'reserved'
+                          ? current.from
+                          : current?.to)),
+                )"
+                :key="s.id"
+                :class="{ warn: s.status !== 'ok' }"
+                >{{ s.serial }} · {{ s.text }} · {{ s.description }}</small
+              ></template
+            >
+            <small
+              v-for="(e, i) in log.evidence"
+              :key="'e' + i"
+              :class="{ warn: e.gap || e.temperature || e.humidity }"
+              >{{ e.serial }} · {{ e.count }} {{ t("lecturas", "readings")
+              }}<template
+                v-if="
+                  e.min_temp != null &&
+                  e.max_temp != null &&
+                  e.min_rh != null &&
+                  e.max_rh != null
+                "
+              >
+                · {{ degree(e.min_temp) }} – {{ degree(e.max_temp) }} ·
+                {{ rh(e.min_rh) }} – {{ rh(e.max_rh) }}</template
+              ></small
             >
             <div v-if="log.alerts.length" role="status" class="wide warn">
               <b>{{

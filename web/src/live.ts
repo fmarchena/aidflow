@@ -128,8 +128,14 @@ export type Mission = {
   item: number;
   qty: number;
 };
+export type Condition = "normal" | "warning" | "heat" | "humidity" | "offline";
 export type Trip = {
-  thermal?: { setup: Protection; unload: number; held: boolean } | null;
+  thermal?: {
+    probe?: { at: number; reading: Condition }[];
+    setup: Protection;
+    unload: number;
+    held: boolean;
+  } | null;
   clearance?: number;
   border_cost?: number;
   queue?: number;
@@ -245,6 +251,7 @@ export type Live = {
 export type Editor =
   "add_base" | "donate" | "join" | "fleet" | "access" | "need";
 export type Command =
+  | { type: "probe"; trip: number; reading: Condition }
   | { type: "window"; base: number; window: SiteHours }
   | { type: "protection"; setup: Protection }
   | { type: "international"; action: AidAction }

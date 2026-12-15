@@ -30,6 +30,9 @@ import { ApiError } from "./api";
 import type { T } from "./scenario";
 import { demandIndex } from "./field";
 import type { Detail, Operation } from "./field";
+import { RadioTower } from "lucide-vue-next";
+import { useSensors } from "./telemetry";
+const Telemetry = view(() => import("./Telemetry.vue"));
 const Tracking = view(() => import("./Tracking.vue"));
 const RoadReports = view(() => import("./RoadReports.vue"));
 import Signals from "./Signals.vue";
@@ -49,6 +52,13 @@ const manages = computed(() => ["admin", "manager"].includes(role.value));
 const driver = computed(() => ["driver", "volunteer"].includes(role.value));
 const ops = ref<Operation[]>([]);
 const detail = ref<Detail>();
+const {
+  sensors,
+  warnings,
+  now: sensorTime,
+  refresh: fetchSensors,
+  failed: sensorsFailed,
+} = useSensors(detail, t);
 const board = computed(() => detail.value?.board);
 const title = ref(""),
   busy = ref(false),
@@ -103,6 +113,12 @@ const tabs = computed(() =>
       hide: driver.value,
     },
     { id: "trips", name: t("Entregas", "Deliveries"), icon: Truck },
+    {
+      id: "sensors",
+      name: t("Sensores", "Sensors"),
+      icon: RadioTower,
+      hide: !detail.value?.enabled || role.value === "observer",
+    },
     {
       id: "gps",
       name: "GPS",
@@ -302,6 +318,7 @@ async function write(path: string, data: Record<string, unknown>) {
   message.value = "";
   try {
     accept(await request<Detail>(path, data));
+    if (page.value === "trips") void fetchSensors();
     return true;
   } catch (e) {
     report(e);
@@ -541,6 +558,27 @@ onUnmounted(() => {
           }}
         </div>
       </div>
+      <button
+        v-if="(warnings.length || sensorsFailed) && page !== 'sensors'"
+        class="sensor-banner"
+        role="status"
+        @click="page = 'sensors'"
+      >
+        <RadioTower />{{
+          sensorsFailed
+            ? t(
+                "Sensores sin conexión · revisar",
+                "Sensor feed offline · review",
+              )
+            : warnings.length +
+              " · " +
+              warnings[0].serial +
+              " · " +
+              warnings[0].description +
+              " · " +
+              warnings[0].text
+        }}
+      </button>
       <div
         class="sectionlist"
         role="navigation"
@@ -856,7 +894,17 @@ onUnmounted(() => {
           </div>
         </article>
       </div>
+      <Telemetry
+        v-if="page === 'sensors' && detail.enabled"
+        :detail
+        :t
+        :sensors
+        :now="sensorTime"
+        :failed="sensorsFailed"
+        :refresh="fetchSensors"
+      />
       <Shipments
+        :sensors
         v-if="page === 'trips'"
         :t="t"
         :detail="detail"
@@ -865,6 +913,7 @@ onUnmounted(() => {
       />
       <div v-if="page === 'gps' && tabs.some((x) => x.id === 'gps')">
         <Tracking
+          :sensors
           :op="detail.id"
           :t="t"
           :vehicles="board.vehicles"
@@ -898,6 +947,21 @@ onUnmounted(() => {
   </div>
 </template>
 <style>
+.sensor-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: #fff1df;
+  color: #8e3c12;
+  border: 1px solid #ecc8a2;
+  border-radius: 12px;
+  padding: 12px 16px;
+  width: 100%;
+  font-weight: 650;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
 .field,
 .field .workspace,
 .field .block,

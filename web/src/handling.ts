@@ -45,6 +45,18 @@ export type Control = {
   arrived: number | null;
   readings: { at: number; by: string; stage: string; sample: Sample }[];
   alerts: string[];
+  evidence?: {
+    serial: string;
+    kind: string;
+    count: number;
+    min_temp: number | null;
+    max_temp: number | null;
+    min_rh: number | null;
+    max_rh: number | null;
+    gap: boolean;
+    temperature: boolean;
+    humidity: boolean;
+  }[];
   decision: {
     release: boolean;
     at: number;

@@ -224,6 +224,10 @@ struct Trip {
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    Probe {
+        trip: usize,
+        reading: thermal::Condition,
+    },
     Window {
         base: usize,
         window: thermal::Window,
@@ -860,6 +864,7 @@ impl Live {
     fn apply(&mut self, action: &Command) -> Check<()> {
         self.prepare();
         match action {
+            Command::Probe { trip, reading } => self.probe(*trip, *reading)?,
             Command::Window { base, window } => self.set_window(*base, window)?,
             Command::Protection { setup } => self.protect(setup)?,
             Command::International { action } => self.international(action)?,

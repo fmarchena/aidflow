@@ -24,6 +24,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - name: Test the environmental gateway without hardware
+        run: python3 -B -m unittest discover -s tools
       - name: Test regional feeds with synthetic data
         run: python3 -B -m unittest discover -s feeds
       - name: Build a standalone Amplify frontend and check initial transfer size

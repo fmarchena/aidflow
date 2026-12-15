@@ -28,7 +28,9 @@ import type { T } from "./scenario";
 import { vehicleIcon } from "./fleetIcons";
 import GpsMap from "./GpsMap.vue";
 
+import type { Binding, SensorStatus } from "./telemetry";
 const props = defineProps<{
+  sensors?: (Binding & SensorStatus)[];
   t: T;
   op: string;
   vehicles: { id: string; name: string; kind?: string }[];
@@ -54,6 +56,15 @@ let offset = 0;
 const data = shallowRef<Track[]>([]);
 const tracks = computed(() =>
   data.value.filter((g) => g.expires > current.value),
+);
+const mapped = computed(() =>
+  tracks.value.map((g) => ({
+    ...g,
+    telemetry: props.sensors?.find(
+      (b) =>
+        b.kind === "vehicle" && b.target === g.vehicle && b.status !== "closed",
+    ),
+  })),
 );
 const freeCrew = computed(() =>
   props.crew.filter(
@@ -649,7 +660,7 @@ onUnmounted(() => {
           </template>
         </div>
         <GpsMap
-          :tracks="tracks"
+          :tracks="mapped"
           :t="t"
           :now="current"
           :selected="chosen?.id ?? ''"

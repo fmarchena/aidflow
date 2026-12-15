@@ -71,6 +71,7 @@ function describe(base: Base) {
 }
 
 type Route = {
+  probe?: { text: string; status: string };
   id: number;
   from: number;
   to: number;
@@ -903,18 +904,30 @@ function keyboard(event: KeyboardEvent) {
         v-for="v in vehicles"
         :key="'v' + v.route.id"
         class="unit"
-        :class="{ moving: running && zoom === 1 && !following }"
+        :class="{
+          incident: v.route.probe?.status === 'alert',
+          moving: running && zoom === 1 && !following,
+        }"
         :style="{ ...unitPos(v.anchor), '--route-color': v.color }"
         :aria-pressed="v.route.id === focus"
         :title="
-          v.route.label + ' · ' + Math.round(v.route.progress * 100) + '%'
+          v.route.label +
+          ' · ' +
+          Math.round(v.route.progress * 100) +
+          '%' +
+          (v.route.probe ? ' · ' + v.route.probe.text : '')
         "
         :aria-label="
           v.route.label + ' · ' + Math.round(v.route.progress * 100) + '%'
         "
         @click="emit('focus', v.route.id)"
       >
-        <component :is="v.icon" />
+        <component :is="v.icon" /><span
+          v-if="v.route.probe"
+          class="probe-badge"
+          :class="v.route.probe.status"
+          >{{ v.route.probe.text }}</span
+        >
       </button>
       <div
         class="live-tools controls"
@@ -1047,6 +1060,30 @@ function keyboard(event: KeyboardEvent) {
   </div>
 </template>
 <style scoped>
+.unit.incident {
+  box-shadow: 0 0 0 4px #ffbd9688;
+}
+.probe-badge {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 6px;
+  background: #104857;
+  color: white;
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1.2;
+  border-radius: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.probe-badge.alert {
+  background: #ac3916;
+}
+.probe-badge.warning {
+  background: #885006;
+}
 .live-map {
   container-type: inline-size;
   width: 100%;

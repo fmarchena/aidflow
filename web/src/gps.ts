@@ -9,6 +9,8 @@ export type Point = {
   accuracy: number | null;
 };
 export type Track = {
+  fixed?: boolean;
+  telemetry?: import("./telemetry").SensorStatus;
   id: string;
   vehicle: string;
   actor: string;

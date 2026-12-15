@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { exerciseReading } from "./telemetry";
 import { view } from "./lazy";
 import { ref, computed, watch, nextTick, reactive, onUnmounted } from "vue";
 import {
@@ -523,6 +524,8 @@ const tracks = computed(() => {
       kind: v.fleet[m.vehicle].kind,
       progress: p,
       label: display(v.fleet[m.vehicle].name, t) + " · " + phase(j),
+      probe:
+        j.thermal && !j.done ? exerciseReading(j, time.value, t) : undefined,
       road: returning ? j.return_road : j.road,
       path: (returning ? j.motion?.reverse : j.motion?.detour)
         ? viaPath(
@@ -546,6 +549,7 @@ const tracks = computed(() => {
       kind: vehicle.value.kind,
       progress: 0,
       label: display(vehicle.value.name, t),
+      probe: undefined,
       road:
         driverType.value === "driver" &&
         roadKm(v.bases[order.from].place, destination.value.place) != null,

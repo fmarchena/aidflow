@@ -14,11 +14,16 @@ mod community;
 mod donations;
 mod handling;
 mod provenance;
-pub(crate) use community::cleanup;
+mod sensors;
+pub(crate) async fn cleanup() -> laravel::Result<()> {
+    community::cleanup().await?;
+    sensors::cleanup().await
+}
 use donations::{Donation, Offer, Policy, Reason, Receipt, Review};
 
 pub fn register(r: &mut Router) {
     community::register(r);
+    sensors::register(r);
     r.get("/aidflow/field/list", list);
     r.post("/aidflow/field/create", create);
     r.post("/aidflow/field/show", show);
@@ -809,6 +814,7 @@ async fn change(r: Request) -> laravel::Result<Json<Detail>> {
             community::ensure_resolved(&mut tx, &op).await?;
         }
         b.apply(&e.action, e.nonce, &u)?;
+        sensors::enforce(&mut tx, &op, &mut b, &e.action, &u.id).await?;
     }
     let active = !matches!(e.action, Action::Archive);
     let data = serde_json::to_string(&b)?;

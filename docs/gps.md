@@ -2,6 +2,8 @@
 
 Una operación abierta permite vincular temporalmente un vehículo y una persona. **La persona asignada decide si comparte**. El mapa de campo recibe posiciones del teléfono o de una pasarela autorizada. El [simulador de estrategia](estrategia.md) usa su propio reloj y recorridos calculados, sin acceso a estas posiciones.
 
+Consulta [Sensores ambientales](sensores.md) para combinar el mapa con lecturas de temperatura y humedad. Vincular un sensor no concede acceso al GPS.
+
 ## Qué comprar para un piloto
 
 Para un primer recorrido, usaría un teléfono disponible y dos cuentas de prueba. Si el equipo necesita seguir transmitiendo con la pantalla apagada durante una jornada, probaría un solo FMC920 de variante latinoamericana en un vehículo de la organización. Para vehículos prestados, comprobaría la compatibilidad del puerto OBD-II antes de considerar el FMC003.

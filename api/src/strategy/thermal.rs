@@ -22,6 +22,22 @@ pub(super) struct Thermal {
     setup: Protection,
     unload: u32,
     held: bool,
+    #[serde(default)]
+    probe: Vec<Probe>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+struct Probe {
+    at: u64,
+    reading: Condition,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Condition {
+    Normal,
+    Warning,
+    Heat,
+    Humidity,
+    Offline,
 }
 impl Window {
     fn available(&self, time: u64, duration: u32) -> bool {
@@ -144,15 +160,32 @@ impl Live {
                 setup,
                 unload,
                 held: false,
+                probe: vec![],
             });
         }
+        Ok(())
+    }
+    pub(super) fn probe(&mut self, id: usize, reading: Condition) -> Check<()> {
+        let j = self.trips.get_mut(id).ok_or("trip")?;
+        ensure(!j.done, "trip")?;
+        let c = j.thermal.as_mut().ok_or("cold")?;
+        ensure(c.probe.len() < 64, "trip")?;
+        c.probe.push(Probe {
+            at: self.elapsed,
+            reading,
+        });
         Ok(())
     }
     pub(super) fn thermal_hold(&mut self, j: usize) -> bool {
         let trip = &self.trips[j];
         let Some(c) = &trip.thermal else { return false };
         let end = trip.arrive + u64::from(c.unload) * 60;
-        let held = end > trip.start + u64::from(c.setup.autonomy) * 60
+        let held = c.probe.iter().any(|p| {
+            matches!(
+                p.reading,
+                Condition::Heat | Condition::Humidity | Condition::Offline
+            )
+        }) || end > trip.start + u64::from(c.setup.autonomy) * 60
             || self.bases[trip.order.to]
                 .window
                 .as_ref()
@@ -210,6 +243,12 @@ mod tests {
         p.autonomy = 120;
         s.protect(&p).unwrap();
         s.apply(&Command::Dispatch { order }).unwrap();
+        let mut excursion = s.clone();
+        excursion.probe(0, Condition::Humidity).unwrap();
+        excursion.probe(0, Condition::Normal).unwrap();
+        excursion.advance(excursion.trips[0].arrive);
+        assert_eq!(excursion.trips[0].lost, 8);
+        assert_eq!(excursion.probe(0, Condition::Normal).unwrap_err(), "trip");
         let mut on_time = s.clone();
         on_time.advance(on_time.trips[0].arrive);
         assert_eq!(on_time.bases[3].served[item], 8);

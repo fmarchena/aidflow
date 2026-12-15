@@ -12,7 +12,7 @@ pub(super) struct Facility {
     close: u16,
     unload: u16,
     kg: u32,
-    cold_kg: u32,
+    pub(super) cold_kg: u32,
     setpoint: Option<i16>,
     backup: u16,
     #[serde(default = "one")]
@@ -20,15 +20,15 @@ pub(super) struct Facility {
     road: bool,
     dock: bool,
     air: bool,
-    enabled: bool,
+    pub(super) enabled: bool,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Spec {
     pub item: Uuid,
-    low: i16,
-    high: i16,
-    interval: u16,
+    pub(super) low: i16,
+    pub(super) high: i16,
+    pub(super) interval: u16,
     margin: u16,
     reference: String,
 }
@@ -77,9 +77,11 @@ struct Decision {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Control {
     plan: Plan,
-    spec: Option<Spec>,
+    pub(super) spec: Option<Spec>,
+    #[serde(default)]
+    pub(super) evidence: Vec<sensors::Evidence>,
     unload: u16,
-    departed: Option<i64>,
+    pub(super) departed: Option<i64>,
     arrived: Option<i64>,
     readings: Vec<Reading>,
     alerts: Vec<String>,
@@ -359,6 +361,7 @@ impl Board {
             plan: p.clone(),
             spec,
             unload,
+            evidence: vec![],
             departed: None,
             arrived: None,
             readings: vec![],
@@ -440,7 +443,7 @@ impl Control {
     pub(super) fn eligible(&self, l: &Lot) -> bool {
         self.usable(l, self.plan.start.max(now()))
     }
-    fn alert(&mut self, reason: &str) {
+    pub(super) fn alert(&mut self, reason: &str) {
         if !self.alerts.iter().any(|v| v == reason) {
             self.alerts.push(reason.into())
         }
