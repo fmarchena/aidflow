@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod community;
 mod donations;
+mod handling;
 mod provenance;
 pub(crate) use community::cleanup;
 use donations::{Donation, Offer, Policy, Reason, Receipt, Review};
@@ -67,6 +68,8 @@ struct Need {
 }
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 struct Delivery {
+    #[serde(default)]
+    control: Option<handling::Control>,
     id: Uuid,
     from: Uuid,
     to: Uuid,
@@ -82,6 +85,10 @@ struct Delivery {
 }
 #[derive(Default, Deserialize, Serialize, Clone, Debug)]
 struct Board {
+    #[serde(default)]
+    facilities: Vec<handling::Facility>,
+    #[serde(default)]
+    specs: Vec<handling::Spec>,
     title: String,
     members: Vec<String>,
     nodes: Vec<Node>,
@@ -153,7 +160,24 @@ enum Action {
         grams: u32,
         cold: bool,
     },
+    Facility {
+        facility: handling::Facility,
+    },
+    Spec {
+        spec: handling::Spec,
+    },
+    Sample {
+        id: Uuid,
+        sample: handling::Sample,
+    },
+    Disposition {
+        id: Uuid,
+        release: bool,
+        reference: String,
+    },
     Stock {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inspection: Option<handling::Inspection>,
         hub: Uuid,
         item: Uuid,
         code: String,
@@ -184,6 +208,8 @@ enum Action {
         urgent: Option<bool>,
     },
     Dispatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<handling::Plan>,
         from: Uuid,
         to: Uuid,
         operator: Uuid,
@@ -192,6 +218,8 @@ enum Action {
         qty: u32,
     },
     Move {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sample: Option<handling::Sample>,
         id: Uuid,
         status: String,
     },
@@ -210,7 +238,10 @@ fn can(role: &str, a: &Action) -> bool {
         return true;
     }
     match a {
-        Action::Publish { .. }
+        Action::Facility { .. }
+        | Action::Spec { .. }
+        | Action::Disposition { .. }
+        | Action::Publish { .. }
         | Action::Unpublish { .. }
         | Action::Community { .. }
         | Action::Policy { .. }
@@ -226,7 +257,9 @@ fn can(role: &str, a: &Action) -> bool {
         | Action::Stock { .. }
         | Action::Receive { .. } => role == "warehouse",
         Action::Need { .. } => matches!(role, "warehouse" | "dispatcher" | "responder"),
-        Action::Move { .. } => matches!(role, "dispatcher" | "driver" | "volunteer" | "responder"),
+        Action::Sample { .. } | Action::Move { .. } => {
+            matches!(role, "dispatcher" | "driver" | "volunteer" | "responder")
+        }
     }
 }
 fn fail(ok: bool, code: u16) -> laravel::Result<()> {
@@ -361,7 +394,16 @@ impl Board {
             Action::Approve { review } => self.approve(review, user)?,
             Action::Reject { id, reason } => self.reject(*id, *reason, user)?,
             Action::Intake { receipt } => self.intake(receipt, user)?,
+            Action::Facility { facility } => self.configure_facility(facility)?,
+            Action::Spec { spec } => self.configure_spec(spec)?,
+            Action::Sample { id, sample } => self.sample(*id, sample, user)?,
+            Action::Disposition {
+                id,
+                release,
+                reference,
+            } => self.disposition(*id, *release, reference, user)?,
             Action::Stock {
+                inspection,
                 hub,
                 item,
                 code,
@@ -377,13 +419,15 @@ impl Board {
                         && expires.is_none_or(|d| d >= today)
                         && self.valid_lot(*item, code, *expires),
                 )?;
-                self.credit(Lot {
+                let lot = Lot {
                     hub: *hub,
                     item: *item,
                     code: code.clone(),
                     expires: *expires,
                     qty: *qty,
-                })?
+                };
+                self.storage(&lot, inspection.as_ref())?;
+                self.credit(lot)?
             }
             Action::Need {
                 site,
@@ -414,6 +458,7 @@ impl Board {
                 }
             }
             Action::Dispatch {
+                plan: _,
                 from,
                 to,
                 operator,
@@ -436,7 +481,6 @@ impl Board {
                         && self.node(*from)?.hub
                         && count(*qty)
                         && self.members.contains(&operator.to_string())
-                        && (!product.cold || v.cold)
                         && u64::from(*qty) * u64::from(product.grams)
                             <= u64::from(v.capacity) * 1000,
                 )?;
@@ -456,11 +500,15 @@ impl Board {
                         self.reserved(*to, *item) + u64::from(*qty) <= u64::from(n.qty - n.served),
                     )?
                 }
+                let control = self.shipment_plan(a, v)?;
                 let mut manifest = vec![];
                 let mut remaining = *qty;
                 self.lots.sort_by_key(|l| (l.expires.is_none(), l.expires));
                 for l in self.lots.iter_mut().filter(|l| {
-                    l.hub == *from && l.item == *item && l.expires.is_none_or(|d| d >= today)
+                    l.hub == *from
+                        && l.item == *item
+                        && l.expires.is_none_or(|d| d >= today)
+                        && control.as_ref().is_none_or(|c| c.eligible(l))
                 }) {
                     if remaining == 0 {
                         break;
@@ -476,6 +524,7 @@ impl Board {
                 check(remaining == 0 && self.deliveries.len() < 5000)?;
                 self.lots.retain(|l| l.qty > 0);
                 self.deliveries.push(Delivery {
+                    control,
                     id,
                     from: *from,
                     to: *to,
@@ -490,7 +539,10 @@ impl Board {
                     note: String::new(),
                 });
             }
-            Action::Move { id, status } => {
+            Action::Move { id, status, sample } => {
+                if status == "en_route" {
+                    self.departure(*id)?;
+                }
                 let j = self
                     .deliveries
                     .iter_mut()
@@ -513,6 +565,12 @@ impl Board {
                             .all(|l| l.expires.is_none_or(|d| d >= today)),
                     )?
                 }
+                if let Some(log) = &mut j.control {
+                    log.transition(status, sample.as_ref(), user)?;
+                    log.arrival_checks(&self.facilities, j.to, &j.manifest)?;
+                } else {
+                    check(sample.is_none())?;
+                }
                 j.status = status.clone();
                 if status == "cancelled" {
                     for l in j.manifest.clone() {
@@ -532,6 +590,11 @@ impl Board {
                         && (*received == j.qty || !note.is_empty())
                         && (note.is_empty() || label(note, 120)),
                 )?;
+                if let Some(log) = &j.control {
+                    log.allow_receipt(*received)?;
+                } else {
+                    check(*received == 0 || !self.items.iter().any(|p| p.id == j.item && p.cold))?;
+                }
                 j.status = "received".into();
                 j.received = *received;
                 j.loss = j.qty - *received;
@@ -631,6 +694,12 @@ async fn detail(op: String, u: &User) -> laravel::Result<Json<Detail>> {
         board.calls.clear();
         board.members.retain(|id| *id == u.id);
         board.deliveries.retain(|d| d.operator.to_string() == u.id);
+        board.facilities.retain(|f| {
+            board
+                .deliveries
+                .iter()
+                .any(|d| d.from == f.point || d.to == f.point)
+        });
         board.lots.clear();
         board.needs.clear();
         board.donations.clear();
@@ -762,6 +831,7 @@ mod tests {
     #[test]
     fn field_permissions_distinguish_stock_and_disbursement() {
         let a = Action::Stock {
+            inspection: None,
             hub: Uuid::nil(),
             item: Uuid::nil(),
             qty: 4,

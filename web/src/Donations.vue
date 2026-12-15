@@ -1,4 +1,14 @@
 <script setup lang="ts">
+import ColdIntake from "./ColdIntake.vue";
+import { deci } from "./handling";
+const reading = ref<{ logger: string; value: number | string }>({
+  logger: "",
+  value: "",
+});
+const inspection = () => ({
+  logger: reading.value.logger,
+  value: deci(reading.value.value),
+});
 import { computed, ref, watch } from "vue";
 import {
   BadgeCheck,
@@ -25,6 +35,7 @@ import {
 } from "./field";
 import type { T } from "./scenario";
 
+defineEmits<{ configure: [] }>();
 const props = defineProps<{
   detail: Detail;
   t: T;
@@ -227,6 +238,7 @@ watch(
   () => {
     verified.value = false;
     temperature.value = false;
+    reading.value = { logger: "", value: "" };
     clearance.value = "";
     approved.value = allowed.value;
     received.value = allowed.value;
@@ -320,6 +332,7 @@ async function decide(action: "approve" | "intake" | "reject") {
               qty: received.value,
               inspected: verified.value,
               temperature_ok: temperature.value,
+              ...(selected.value?.cold ? { inspection: inspection() } : {}),
               reason:
                 received.value < remaining.value ? partialReason.value : null,
             },
@@ -846,9 +859,18 @@ async function decide(action: "approve" | "intake" | "reject") {
                   )
                 }}</label
               >
-              <label class="ice" v-if="selected.cold"
+              <ColdIntake
+                v-if="selected.cold"
+                :t
+                :b
+                :hub="current.offer.hub"
+                :item="current.offer.item"
+                v-model="reading"
+                @configure="$emit('configure')"
+              /><label class="ice" v-if="selected.cold"
                 ><input
                   name="gift-cold"
+                  :disabled="reading.value === ''"
                   type="checkbox"
                   required
                   v-model="temperature"

@@ -333,11 +333,151 @@ const coldId = board.board.donations.at(-1).id;
 await act({ ...approve, review: { id: coldId, qty: 20, clearance: "" } });
 const chilled = { ...receipt, id: coldId, reason: null };
 await act({ type: "intake", receipt: chilled }, wh.token, 422);
-await act(
-  { type: "intake", receipt: { ...chilled, temperature_ok: true } },
-  wh.token,
-);
+
+const coldItem = coldOffer.item,
+  intake = { type: "intake", receipt: { ...chilled, temperature_ok: true } };
+await act(intake, wh.token, 422);
+const spec = {
+  type: "spec",
+  spec: {
+    item: coldItem,
+    low: 20,
+    high: 80,
+    interval: 30,
+    reference: "QA-FAKE",
+    margin: 5,
+  },
+};
+await act(spec, wh.token, 403);
+await act(spec);
+const facility = (point, overrides = {}) => ({
+  type: "facility",
+  facility: {
+    point,
+    kind: point === from ? "warehouse" : "clinic",
+    directions: "QA",
+    open: 0,
+    close: 0,
+    kg: 600,
+    cold_kg: 50,
+    unload: 20,
+    setpoint: 50,
+    backup: 240,
+    road: true,
+    air: false,
+    dock: false,
+    enabled: true,
+    ...overrides,
+  },
+});
+await act(facility(from, { bays: 0 }), account, 422);
+await act(facility(from));
+intake.receipt.inspection = { value: 90, logger: "I-1" };
+await act(intake, wh.token, 422);
+intake.receipt.inspection.value = 50;
+await act(intake, wh.token);
 assert.equal(board.board.lots.at(-1).qty, 20);
+await act(facility(from, { cold_kg: 19 }), account, 422);
+await act({ type: "need", site: to, item: coldItem, qty: 20 });
+const load = { ...dispatch, item: coldItem, qty: 10 };
+await act(load, dispatcher.token, 422);
+const plan = {
+  waybill: "QA-1",
+  seal: "S-1",
+  logger: "LG-1",
+  start: Math.floor(Date.now() / 1000),
+  packages: 2,
+  minutes: 90,
+  buffer: 30,
+  mode: "passive",
+  autonomy: 140,
+};
+const ship = (overrides = {}, status = 422) =>
+  act({ ...load, plan: { ...plan, ...overrides } }, dispatcher.token, status);
+await ship();
+for (const cfg of [
+  { cold_kg: 9 },
+  { open: 100, close: 102 },
+  { road: false, dock: true },
+  { setpoint: -10 },
+]) {
+  await act(facility(to, cfg));
+  await ship();
+}
+await act(facility(to));
+await ship({ mode: "active" });
+await ship({ autonomy: 139 });
+await ship({ loading: 1 });
+await ship({}, 200);
+const alternate = randomUUID();
+await act(
+  {
+    type: "vehicle",
+    vehicle: {
+      id: alternate,
+      name: "Camion QA 2",
+      kind: "truck",
+      capacity: 100,
+      cold: false,
+    },
+  },
+  dispatcher.token,
+);
+await act(
+  {
+    ...load,
+    vehicle: alternate,
+    operator: other.id,
+    plan: { ...plan, waybill: "QA-BAY-2" },
+  },
+  dispatcher.token,
+  422,
+);
+await act(facility(to), account, 422);
+const record = () => board.board.deliveries.at(-1);
+const sample = { low: 30, high: 65, intact: true };
+const depart = () => ({ ...movement, id: record().id, sample });
+await act({ ...depart(), sample: undefined }, driver.token, 422);
+await act({ ...depart(), sample: { ...sample, high: 81 } }, driver.token, 422);
+await act(depart(), driver.token);
+const abnormal = {
+  type: "sample",
+  id: record().id,
+  sample: { ...sample, high: 95 },
+};
+await act(abnormal, other.token, 403);
+await act(abnormal, driver.token);
+await act({ ...depart(), status: "arrived" }, driver.token);
+assert.deepEqual(record().control.alerts, ["range"]);
+const accept = () => ({
+  type: "receive",
+  id: record().id,
+  received: 10,
+  note: "",
+});
+await act(accept(), wh.token, 422);
+const reviewCold = (release) => ({
+  type: "disposition",
+  id: record().id,
+  release,
+  reference: "QA-Quality-1",
+});
+await act(reviewCold(true), driver.token, 403);
+await act(reviewCold(true));
+await act(reviewCold(false), account, 422);
+await act(accept(), wh.token);
+await ship();
+await ship({ waybill: "QA-2" }, 200);
+await act(depart(), driver.token);
+await act({ ...depart(), status: "arrived", sample: undefined }, driver.token);
+assert.deepEqual(record().control.alerts, ["missing"]);
+await act(reviewCold(false));
+await act(accept(), wh.token, 422);
+await act({ ...accept(), received: 0, note: "Retenido QA" }, wh.token);
+assert.equal(board.board.needs.find((n) => n.item === coldItem).served, 10);
+console.log(
+  "PASS cold facilities, capacity, hours, autonomy, logger, FEFO, missing evidence, double review and hold",
+);
 console.log(
   "PASS configurable donation workflow, net demand, independent review, import, partial receipt, idempotence, cold chain and redaction",
 );

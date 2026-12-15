@@ -75,7 +75,20 @@ export type Kind =
   | "helicopter";
 export type Skill = "driver" | "pilot" | "captain" | "responder";
 export type Lot = { item: number; qty: number; expires: string | null };
+export type SiteHours = {
+  open: number;
+  close: number;
+  unload: number;
+  cold_kg: number;
+};
+export type Protection = {
+  vehicle: number;
+  passive: boolean;
+  autonomy: number;
+  reserve: number;
+};
 export type Base = {
+  window?: SiteHours | null;
   bay?: { minutes: number; slots: number; held: Lot[] };
   name: string;
   place: number;
@@ -116,6 +129,7 @@ export type Mission = {
   qty: number;
 };
 export type Trip = {
+  thermal?: { setup: Protection; unload: number; held: boolean } | null;
   clearance?: number;
   border_cost?: number;
   queue?: number;
@@ -167,6 +181,7 @@ export type AidAction =
       cold: boolean;
     };
 export type Live = {
+  protections?: Protection[];
   corridor?: {
     site: number;
     item: number;
@@ -230,6 +245,8 @@ export type Live = {
 export type Editor =
   "add_base" | "donate" | "join" | "fleet" | "access" | "need";
 export type Command =
+  | { type: "window"; base: number; window: SiteHours }
+  | { type: "protection"; setup: Protection }
   | { type: "international"; action: AidAction }
   | { type: "set_need"; base: number; item: number; qty: number; aid: number }
   | { type: "monitor"; enabled: boolean; crossing: string | null }

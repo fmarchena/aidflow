@@ -35,6 +35,7 @@ export type Need = {
   urgent: boolean;
 };
 export type Delivery = {
+  control?: import("./handling").Control | null;
   id: string;
   from: string;
   to: string;
@@ -49,6 +50,8 @@ export type Delivery = {
   note: string;
 };
 export type Board = {
+  facilities: import("./handling").Facility[];
+  specs: import("./handling").Spec[];
   calls: import("./community").Call[];
   rides: { id: string; driver: string | null; vehicle: string | null }[];
   title: string;

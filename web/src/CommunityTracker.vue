@@ -73,6 +73,7 @@ const status = computed(() => {
     return t("Donación en revisión", "Donation under review");
   if (x.status === "approved")
     return t("Aprobada para recepción", "Approved for intake");
+  if (x.held) return t("En revisión de calidad", "Under quality review");
   if (x.untracked) return t("Trazabilidad parcial", "Partial traceability");
   if (x.delivered > 0 && x.delivered === x.accepted)
     return t("Entrega confirmada", "Delivery confirmed");
@@ -281,7 +282,16 @@ async function lookup(withdraw = false) {
           {{ record.goods || t("Donación", "Donation") }} ·
           {{ qty(record.help.qty) }} {{ t("ofrecidos", "offered") }}
         </h4>
-        <template v-if="trace">
+        <template v-if="trace"
+          ><p v-if="trace.held">
+            {{ qty(trace.held) }} ·
+            {{
+              t(
+                "Apartado para revisión. Aún no cuenta como entregado.",
+                "On hold for review. Not yet delivered.",
+              )
+            }}
+          </p>
           <dl>
             <div>
               <dt>{{ t("Aprobado", "Approved") }}</dt>

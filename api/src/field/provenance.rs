@@ -245,6 +245,7 @@ impl Board {
                 )?;
             }
             Action::Stock {
+                inspection: _,
                 hub,
                 item,
                 code,
@@ -277,7 +278,7 @@ impl Board {
                     ledger.batch(lot)?.reserve(id, lot.qty)?;
                 }
             }
-            Action::Move { id, status } if status == "cancelled" => {
+            Action::Move { id, status, .. } if status == "cancelled" => {
                 let trip = self.deliveries.iter().find(|d| d.id == *id).or_abort(422)?;
                 for lot in &trip.manifest {
                     ledger.batch(lot)?.cancel(*id, lot.qty)?;
@@ -302,6 +303,7 @@ impl Board {
             .filter(|d| d.active())
             .map(|d| (d.id, d.status.as_str()))
             .collect();
+        let mut held = 0;
         let (mut stored, mut reserved, mut en_route, mut arrived) = (0, 0, 0, 0);
         for part in self
             .provenance
@@ -312,12 +314,21 @@ impl Board {
         {
             match part.shipment {
                 None => stored += part.qty,
-                Some(key) => match *trips.get(&key)? {
-                    "reserved" => reserved += part.qty,
-                    "en_route" => en_route += part.qty,
-                    "arrived" => arrived += part.qty,
-                    _ => return None,
-                },
+                Some(key) => {
+                    if self
+                        .deliveries
+                        .iter()
+                        .any(|d| d.id == key && d.control.as_ref().is_some_and(|c| c.retained()))
+                    {
+                        held += part.qty;
+                    }
+                    match *trips.get(&key)? {
+                        "reserved" => reserved += part.qty,
+                        "en_route" => en_route += part.qty,
+                        "arrived" => arrived += part.qty,
+                        _ => return None,
+                    }
+                }
             }
         }
         let closed = self.provenance.closed.get(&id);
@@ -330,13 +341,17 @@ impl Board {
         let delivered: u32 = closed.map_or(0, |c| c.destinations.values().sum());
         let untracked =
             accepted.checked_sub(stored + reserved + en_route + arrived + delivered + lost)?;
-        Some(json!({
+        let mut result = json!({
             "status":d.status, "offered":d.offer.qty,
             "approved":d.review.as_ref().map_or(0, |r| r.qty),
             "accepted":accepted, "stored":stored, "reserved":reserved,
             "en_route":en_route, "arrived":arrived, "delivered":delivered,
             "lost":lost, "untracked":untracked, "destinations":destinations
-        }))
+        });
+        if held > 0 {
+            result["held"] = json!(held)
+        }
+        Some(result)
     }
 }
 

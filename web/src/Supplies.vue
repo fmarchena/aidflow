@@ -1,4 +1,14 @@
 <script setup lang="ts">
+import ColdIntake from "./ColdIntake.vue";
+import { deci } from "./handling";
+const reading = ref<{ logger: string; value: number | string }>({
+  logger: "",
+  value: "",
+});
+const inspection = () => ({
+  logger: reading.value.logger,
+  value: deci(reading.value.value),
+});
 import { computed, ref, watch } from "vue";
 import {
   Boxes,
@@ -19,7 +29,7 @@ import { useAuth } from "./auth";
 import type { Detail } from "./field";
 import { panamaToday } from "./field";
 import type { T } from "./scenario";
-defineEmits<{ donate: [] }>();
+defineEmits<{ donate: []; configure: [] }>();
 const props = defineProps<{
   detail: Detail;
   t: T;
@@ -121,10 +131,14 @@ async function add() {
     cold.value = false;
   }
 }
+watch([item, hub], () => {
+  reading.value = { logger: "", value: "" };
+});
 async function stock() {
   if (
     await props.change({
       type: "stock",
+      ...(product.value?.cold ? { inspection: inspection() } : {}),
       hub: hub.value,
       item: item.value,
       code: code.value.trim(),
@@ -133,6 +147,7 @@ async function stock() {
     })
   ) {
     code.value = "";
+    reading.value = { logger: "", value: "" };
     quantity.value = 1;
     expires.value = "";
   }
@@ -315,10 +330,23 @@ async function need() {
               }}<input
                 type="date"
                 name="expires"
+                :required="product.cold"
                 :min="today"
                 v-model="expires"
             /></label>
-            <button class="primary" :disabled="busy">
+            <ColdIntake
+              v-if="product.cold"
+              :t
+              :b="board"
+              :hub
+              :item
+              v-model="reading"
+              @configure="$emit('configure')"
+            />
+            <button
+              class="primary"
+              :disabled="busy || (product.cold && reading.value === '')"
+            >
               <PackagePlus />{{ t("Registrar entrada", "Record intake") }}
             </button>
           </form>

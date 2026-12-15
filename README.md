@@ -10,6 +10,10 @@ Open **Give aid** or `#ayudar` to find published requests by locality, offer goo
 
 In **Field → Public calls**, managers choose which needs to publish, review submissions and plan travel, including spare seats in a volunteer's vehicle. Donation tracking follows physical lots through inspection, transfers, partial delivery and losses. See the [public map and coordinator guide](docs/ayudar.md).
 
+## Site capacity, dispatch and cold chain
+
+Open **Strategy → Sites and cold chain** for a simulated refrigerated shipment from Panama City to Colón. Change the receiving window, storage capacity, protection and reserve, then add a delay. In **Field → Sites & cold chain**, managers configure site access, unloading bays, hours, cold storage and product-specific limits. **Shipments** adds waybills, actual manual temperature readings and documented holds. GPS does not measure temperature. See the [walkthrough, limitations and references in Spanish](docs/cadena-frio.md).
+
 ## Field operations and external conditions
 
 In **Field → Network**, select a destination to inspect and edit requests. **Donations** tracks an offer through review, inspection and a single stock credit. Managers can require supervised intake, an independent reviewer, expiry margins, domestic sources or a cap based on outstanding network demand. See the [donation workflow](docs/donaciones.md) and [country-specific references](docs/marco-donaciones.md).

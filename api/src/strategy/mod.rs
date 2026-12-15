@@ -7,6 +7,7 @@ mod http;
 mod motion;
 mod radar;
 mod relief;
+mod thermal;
 use crate::{
     availability::Day,
     logistics::{distance, known},
@@ -109,6 +110,8 @@ struct Lot {
 #[derive(Serialize, Deserialize, Clone)]
 struct Base {
     #[serde(default)]
+    window: Option<thermal::Window>,
+    #[serde(default)]
     bay: bay::Bay,
     name: String,
     place: u32,
@@ -126,6 +129,7 @@ struct Base {
 impl Base {
     fn new(name: &str, place: u32, kind: Node, count: usize) -> Self {
         Self {
+            window: None,
             bay: Default::default(),
             name: name.into(),
             place,
@@ -190,6 +194,8 @@ struct Mission {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct Trip {
     #[serde(default)]
+    thermal: Option<thermal::Thermal>,
+    #[serde(default)]
     clearance: u64,
     #[serde(default)]
     border_cost: u64,
@@ -218,6 +224,13 @@ struct Trip {
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    Window {
+        base: usize,
+        window: thermal::Window,
+    },
+    Protection {
+        setup: thermal::Protection,
+    },
     International {
         action: relief::Action,
     },
@@ -330,6 +343,8 @@ enum Command {
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Live {
+    #[serde(default)]
+    protections: Vec<thermal::Protection>,
     #[serde(default)]
     corridor: Option<relief::Corridor>,
     #[serde(default)]
@@ -480,6 +495,7 @@ impl Live {
         let mut live = Self {
             corridor: None,
             care: Default::default(),
+            protections: vec![],
             machines: Default::default(),
             duty: Default::default(),
             links: Default::default(),
@@ -574,7 +590,8 @@ impl Live {
                 continue;
             }
             let day = self.day_at(self.trips[j].arrive);
-            let heat_loss = self.care_reject(self.trips[j].order.to, self.trips[j].order.item);
+            let heat_loss = self.thermal_hold(j)
+                || self.care_reject(self.trips[j].order.to, self.trips[j].order.item);
             let t = &mut self.trips[j];
             let b = &mut self.bases[t.order.to];
             for l in &t.lots {
@@ -666,6 +683,7 @@ impl Live {
     fn quote(&self, m: &Mission) -> Check<Trip> {
         let mut trip = self.basic_quote(m)?;
         self.equip(&mut trip)?;
+        self.thermal_plan(&mut trip)?;
         Ok(trip)
     }
     fn basic_quote(&self, m: &Mission) -> Check<Trip> {
@@ -691,7 +709,10 @@ impl Live {
         ensure(kind != Kind::Boat || (a.dock && b.dock), "dock")?;
         let supply = self.items.get(m.item).ok_or("item")?;
         ensure(m.qty <= MAX && (m.qty > 0 || m.medic.is_some()), "amount")?;
-        ensure(m.qty == 0 || !supply.cold || vehicle.cold, "cold")?;
+        ensure(
+            m.qty == 0 || !supply.cold || vehicle.cold || self.passive(m.vehicle),
+            "cold",
+        )?;
         ensure(
             self.grams(m.item, m.qty) <= u64::from(vehicle.kg) * 1000,
             "weight",
@@ -779,6 +800,7 @@ impl Live {
         }
         ensure(left == 0, "stock")?;
         Ok(Trip {
+            thermal: None,
             clearance,
             border_cost,
             queue,
@@ -812,6 +834,7 @@ impl Live {
         )?;
         self.space(base, lot)?;
         self.care_check(base, lot.item, lot.qty)?;
+        self.check_chamber(base, lot.item, lot.qty)?;
         self.bases[base].credit(lot.clone());
         Ok(())
     }
@@ -837,6 +860,8 @@ impl Live {
     fn apply(&mut self, action: &Command) -> Check<()> {
         self.prepare();
         match action {
+            Command::Window { base, window } => self.set_window(*base, window)?,
+            Command::Protection { setup } => self.protect(setup)?,
             Command::International { action } => self.international(action)?,
             Command::SetNeed {
                 base,

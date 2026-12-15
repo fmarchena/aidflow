@@ -4,6 +4,8 @@ Entra en **Estrategia**. Una sesión nueva empieza en pausa a las 08:00 del día
 
 Para probar el nuevo tablero consulta la [guía de simulacros dinámicos](simulacros.md). Incluye desvíos en marcha, imprevistos, transbordos y avisos anticipados. También puedes consultar [centros y energía](centros.md), [coordinación sin conexión](coordinacion.md) y [comparación de resultados](resultados.md).
 
+Consulta [Puntos, despachos y cadena de frío](cadena-frio.md) para configurar la recepción y ensayar una demora antes de operar.
+
 ## Práctica de redistribución
 
 1. Despacha 50 L de Ciudad de Panamá a Santiago. La previsión para el camión es de 250 km de ida y 249 km de regreso. Los 50 L salen del centro de origen y aparecen en camino. Santiago tiene 75 L disponibles hasta que llega el camión.

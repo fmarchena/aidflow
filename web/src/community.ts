@@ -101,6 +101,7 @@ export type Trace = {
   stored: number;
   reserved: number;
   en_route: number;
+  held?: number;
   arrived: number;
   delivered: number;
   lost: number;

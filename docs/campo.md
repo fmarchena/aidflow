@@ -2,6 +2,8 @@
 
 **Campo** abre un espacio con sesiones privadas y datos persistentes en PostgreSQL. **Simulador** vuelve al ejercicio y cierra la sesión privada. Los cambios del ejercicio, las invitaciones, las posiciones calculadas y los incidentes ficticios quedan separados de las operaciones.
 
+Consulta [Puntos, despachos y cadena de frío](cadena-frio.md) para configurar la recepción y ensayar una demora antes de operar.
+
 ## Flujo de un piloto
 
 Consulta la [guía de convocatorias, donaciones y movilidad](ayudar.md) para solicitar ayuda al público. La bolsa de voluntariado y las cuentas operativas se gestionan por separado.

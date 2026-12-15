@@ -56,6 +56,8 @@ pub(super) struct Review {
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Receipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inspection: Option<handling::Inspection>,
     pub(super) id: Uuid,
     pub(super) qty: u32,
     inspected: bool,
@@ -254,13 +256,15 @@ impl Board {
                 && (!self.item(o.item)?.cold || r.temperature_ok)
                 && (!self.policy.requested || u64::from(r.qty) <= self.shortage(o.item, r.id)),
         )?;
-        self.credit(Lot {
+        let lot = Lot {
             hub: o.hub,
             item: o.item,
             code: o.code.clone(),
             expires: o.expires,
             qty: r.qty,
-        })?;
+        };
+        self.storage(&lot, r.inspection.as_ref())?;
+        self.credit(lot)?;
         let d = &mut self.donations[i];
         d.status = Status::Received;
         d.receipt = Some(r.clone());

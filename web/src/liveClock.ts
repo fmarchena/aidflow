@@ -87,6 +87,18 @@ export function problem(key: string, t: T) {
       "Vehicle or crew is still on another trip.",
     ),
     expired: t("La fecha del lote ya pasó.", "Batch has already expired."),
+    thermal: t(
+      "Autonomía insuficiente para la espera, el recorrido, la descarga y la reserva.",
+      "Not enough autonomy for waiting, travel, unloading and reserve.",
+    ),
+    window: t(
+      "Fuera del horario de atención del punto.",
+      "Outside site service hours.",
+    ),
+    cold_space: t(
+      "Falta espacio refrigerado en el punto.",
+      "Insufficient cold space at site.",
+    ),
     cold: t("El recurso requiere refrigeración.", "Refrigeration required."),
     duplicate: t(
       "El nombre o la localidad ya existe.",

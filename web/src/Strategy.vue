@@ -39,6 +39,7 @@ import StrategyStats from "./StrategyStats.vue";
 import LiveMap from "./LiveMap.vue";
 import { siteDemands, summarize, unitFor, type NeedLine } from "./mapDemand";
 const MapNeeds = view(() => import("./MapNeeds.vue"));
+const ChainDrill = view(() => import("./ChainDrill.vue"));
 const InternationalAid = view(() => import("./InternationalAid.vue"));
 const LiveEditor = view(() => import("./LiveEditor.vue"));
 import { cities, countries, usd } from "./transport";
@@ -660,6 +661,15 @@ watch(message, (v) => {
           </div>
         </div>
       </div>
+      <ChainDrill
+        :s="s"
+        :t
+        :send
+        :busy="locked"
+        :time="time"
+        :key="room?.expires"
+        @apply="useOrder"
+      />
       <InternationalAid
         :is-busy="isBusy"
         :s="s"
@@ -1019,6 +1029,16 @@ watch(message, (v) => {
                 </select></label
               >
               <div v-if="estimate" class="quote5">
+                <p v-if="estimate.thermal">
+                  <b>{{ t("Cadena de frío", "Cold chain") }}</b> ·
+                  {{
+                    Math.ceil((estimate.arrive - estimate.start) / 60) +
+                    estimate.thermal.unload +
+                    estimate.thermal.setup.reserve
+                  }}
+                  / {{ estimate.thermal.setup.autonomy }} min
+                  {{ t("con reserva", "including reserve") }}
+                </p>
                 <div>
                   <b>{{ estimate.km }} km</b> ·
                   {{

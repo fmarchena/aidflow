@@ -34,6 +34,7 @@ const Tracking = view(() => import("./Tracking.vue"));
 const RoadReports = view(() => import("./RoadReports.vue"));
 import Signals from "./Signals.vue";
 const Shipments = view(() => import("./Shipments.vue"));
+const Facilities = view(() => import("./Facilities.vue"));
 const Donations = view(() => import("./Donations.vue"));
 const Outreach = view(() => import("./Outreach.vue"));
 const PointDemand = view(() => import("./PointDemand.vue"));
@@ -71,6 +72,12 @@ const managesOpen = computed(() => manages.value && detail.value?.enabled);
 const tabs = computed(() =>
   [
     { id: "points", name: t("Red", "Network"), icon: MapPin },
+    {
+      id: "facilities",
+      name: t("Puntos y frío", "Sites & cold chain"),
+      icon: Snowflake,
+      hide: driver.value,
+    },
     {
       id: "community",
       name: t("Convocatorias", "Public calls"),
@@ -179,6 +186,10 @@ const verbs = computed<Record<string, string>>(() => ({
   unpublish: t("Convocatoria cerrada", "Call closed"),
   community: t("Gestión de apoyo público", "Community coordination"),
   member: t("Cambio de equipo", "Membership"),
+  facility: t("Punto configurado", "Site configured"),
+  spec: t("Ficha térmica", "Temperature profile"),
+  sample: t("Control en ruta", "Transit reading"),
+  disposition: t("Dictamen de calidad", "Quality decision"),
   point: t("Punto registrado", "New location"),
   vehicle: t("Vehículo registrado", "Vehicle"),
   product: t("Nuevo insumo", "Product"),
@@ -560,6 +571,18 @@ onUnmounted(() => {
           :places="points"
           :t="t"
         />
+        <button
+          class="secondary"
+          v-if="!driver && board.nodes.length"
+          @click="page = 'facilities'"
+        >
+          <Snowflake />{{
+            t(
+              "Configurar punto y cadena de frío",
+              "Configure site and cold chain",
+            )
+          }}
+        </button>
         <div class="field-columns">
           <article class="panel block">
             <h2>
@@ -684,7 +707,17 @@ onUnmounted(() => {
         :change="change"
         @donations="page = 'donations'"
       />
+      <Facilities
+        v-if="page === 'facilities' && !driver"
+        :key="detail.id"
+        :point="board.nodes[selected]?.id"
+        :detail
+        :busy
+        :change
+        :t
+      />
       <Donations
+        @configure="page = 'facilities'"
         v-if="page === 'donations' && !driver"
         :detail="detail"
         :t="t"
@@ -692,6 +725,7 @@ onUnmounted(() => {
         :busy="busy"
       />
       <Supplies
+        @configure="page = 'facilities'"
         @donate="page = 'donations'"
         v-if="page === 'store'"
         :t="t"
