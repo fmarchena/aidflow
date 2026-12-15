@@ -19,6 +19,7 @@ import {
   History,
   Archive,
   HandHeart,
+  Megaphone,
   RefreshCw,
   Plus,
   LockKeyhole,
@@ -34,6 +35,7 @@ const RoadReports = view(() => import("./RoadReports.vue"));
 import Signals from "./Signals.vue";
 const Shipments = view(() => import("./Shipments.vue"));
 const Donations = view(() => import("./Donations.vue"));
+const Outreach = view(() => import("./Outreach.vue"));
 const PointDemand = view(() => import("./PointDemand.vue"));
 const Supplies = view(() => import("./Supplies.vue"));
 const LiveMap = view(() => import("./LiveMap.vue"));
@@ -69,6 +71,12 @@ const managesOpen = computed(() => manages.value && detail.value?.enabled);
 const tabs = computed(() =>
   [
     { id: "points", name: t("Red", "Network"), icon: MapPin },
+    {
+      id: "community",
+      name: t("Convocatorias", "Public calls"),
+      icon: Megaphone,
+      hide: !managesOpen.value,
+    },
     {
       id: "store",
       name: t("Suministros", "Supplies"),
@@ -167,6 +175,9 @@ const vehicleName = ref(""),
   cold = ref(false);
 const verbs = computed<Record<string, string>>(() => ({
   create: t("Creación", "Created"),
+  publish: t("Convocatoria publicada", "Call published"),
+  unpublish: t("Convocatoria cerrada", "Call closed"),
+  community: t("Gestión de apoyo público", "Community coordination"),
   member: t("Cambio de equipo", "Membership"),
   point: t("Punto registrado", "New location"),
   vehicle: t("Vehículo registrado", "Vehicle"),
@@ -343,6 +354,13 @@ async function vehicle() {
     vehicleName.value = "";
 }
 function archive() {
+  if (board.value?.rides.length) {
+    message.value = t(
+      "Cierra las movilizaciones de voluntarios antes de archivar.",
+      "Finish volunteer trips before archiving.",
+    );
+    return;
+  }
   if (
     board.value?.donations.some((d) =>
       ["offered", "approved"].includes(d.status),
@@ -357,8 +375,8 @@ function archive() {
   if (
     window.confirm(
       t(
-        "¿Archivar definitivamente esta operación? Se conservará el historial y se detendrá el GPS.",
-        "Permanently archive this operation? History will be kept and GPS will stop.",
+        "Resuelve antes las solicitudes pendientes en Convocatorias. ¿Archivar definitivamente esta operación? Se conservará el historial y se detendrá el GPS.",
+        "Resolve outstanding requests in Public calls first. Permanently archive this operation? History will be kept and GPS will stop.",
       ),
     )
   )
@@ -657,6 +675,15 @@ onUnmounted(() => {
           </form>
         </div>
       </template>
+      <Outreach
+        v-if="page === 'community' && managesOpen"
+        :key="detail.id"
+        :detail="detail"
+        :busy="busy"
+        :t="t"
+        :change="change"
+        @donations="page = 'donations'"
+      />
       <Donations
         v-if="page === 'donations' && !driver"
         :detail="detail"

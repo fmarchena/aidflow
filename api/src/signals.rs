@@ -271,6 +271,7 @@ async fn ingest(r: Request) -> laravel::Result<Json<usize>> {
         crate::gps::cleanup().await?;
         crate::road::cleanup().await?;
         crate::auth::cleanup().await?;
+        crate::field::cleanup().await?;
     }
     Ok(Json(rows.len()))
 }

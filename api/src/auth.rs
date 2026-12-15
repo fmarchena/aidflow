@@ -94,7 +94,7 @@ fn normalize(name: &str) -> laravel::Result<String> {
     Ok(name)
 }
 
-fn random(n: usize) -> laravel::Result<Vec<u8>> {
+pub(crate) fn random(n: usize) -> laravel::Result<Vec<u8>> {
     let mut bytes = vec![0; n];
     SystemRandom::new()
         .fill(&mut bytes)
@@ -102,7 +102,7 @@ fn random(n: usize) -> laravel::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn secret(n: usize) -> laravel::Result<String> {
+pub(crate) fn secret(n: usize) -> laravel::Result<String> {
     use std::fmt::Write;
     let mut s = String::with_capacity(n * 2);
     for b in random(n)? {
@@ -111,7 +111,7 @@ fn secret(n: usize) -> laravel::Result<String> {
     Ok(s)
 }
 
-fn fingerprint(token: &str) -> Vec<u8> {
+pub(crate) fn fingerprint(token: &str) -> Vec<u8> {
     digest::digest(&digest::SHA256, token.as_bytes())
         .as_ref()
         .to_vec()

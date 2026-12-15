@@ -123,12 +123,15 @@ const team = computed(() =>
       p.active &&
       p.ready !== false &&
       fieldRoles.includes(p.role) &&
+      !board.value.rides.some((r) => r.driver === p.id) &&
       !open.value.some((d) => d.operator === p.id),
   ),
 );
 const fleet = computed(() =>
   board.value.vehicles.filter(
-    (v) => !open.value.some((d) => d.vehicle === v.id),
+    (v) =>
+      !board.value.rides.some((r) => r.vehicle === v.id) &&
+      !open.value.some((d) => d.vehicle === v.id),
   ),
 );
 const suitable = computed(() =>

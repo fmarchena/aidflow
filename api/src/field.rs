@@ -10,10 +10,14 @@ use laravel::{db, prelude::*};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod community;
 mod donations;
+mod provenance;
+pub(crate) use community::cleanup;
 use donations::{Donation, Offer, Policy, Reason, Receipt, Review};
 
 pub fn register(r: &mut Router) {
+    community::register(r);
     r.get("/aidflow/field/list", list);
     r.post("/aidflow/field/create", create);
     r.post("/aidflow/field/show", show);
@@ -90,6 +94,12 @@ struct Board {
     policy: Policy,
     #[serde(default)]
     donations: Vec<Donation>,
+    #[serde(default, skip_serializing_if = "provenance::Ledger::is_empty")]
+    provenance: provenance::Ledger,
+    #[serde(default)]
+    calls: Vec<community::Call>,
+    #[serde(default)]
+    rides: Vec<community::Reservation>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,6 +123,20 @@ struct Event {
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
+    Publish {
+        hub: Uuid,
+        site: Uuid,
+        item: Option<Uuid>,
+        skill: Option<community::Skill>,
+        seats: u16,
+        until: Day,
+    },
+    Unpublish {
+        id: Uuid,
+    },
+    Community {
+        decision: community::Decision,
+    },
     Member {
         id: Uuid,
         add: bool,
@@ -186,7 +210,10 @@ fn can(role: &str, a: &Action) -> bool {
         return true;
     }
     match a {
-        Action::Policy { .. }
+        Action::Publish { .. }
+        | Action::Unpublish { .. }
+        | Action::Community { .. }
+        | Action::Policy { .. }
         | Action::Approve { .. }
         | Action::Member { .. }
         | Action::Archive
@@ -252,6 +279,9 @@ impl Board {
         fail(can(&user.role, a), 403)?;
         let today = Day::today();
         match a {
+            Action::Publish { .. } | Action::Unpublish { .. } => self.publish(a, id)?,
+            // These decisions also touch the private inbox in the same transaction.
+            Action::Community { .. } => return Err(laravel::abort(422)),
             Action::Member { id, add } => {
                 let who = id.to_string();
                 if *add {
@@ -260,6 +290,7 @@ impl Board {
                 } else {
                     check(
                         user.id != who
+                            && !self.rides.iter().any(|r| r.driver == Some(*id))
                             && self.members.contains(&who)
                             && !self
                                 .deliveries
@@ -398,6 +429,10 @@ impl Board {
                     .or_abort(422)?;
                 check(
                     from != to
+                        && !self
+                            .rides
+                            .iter()
+                            .any(|r| r.driver == Some(*operator) || r.vehicle == Some(*vehicle))
                         && self.node(*from)?.hub
                         && count(*qty)
                         && self.members.contains(&operator.to_string())
@@ -532,11 +567,12 @@ impl Board {
                 }
             }
             Action::Archive => check(
-                !self.deliveries.iter().any(Delivery::active)
+                self.rides.is_empty()
+                    && !self.deliveries.iter().any(Delivery::active)
                     && !self.donations.iter().any(Donation::pending),
             )?,
         }
-        Ok(())
+        self.trace_event(a, id, today)
     }
 }
 impl Delivery {
@@ -588,8 +624,11 @@ async fn load(op: &str, u: &User) -> laravel::Result<(Board, bool, i32)> {
 }
 async fn detail(op: String, u: &User) -> laravel::Result<Json<Detail>> {
     let (mut board, enabled, revision) = load(&op, u).await?;
+    board.provenance = Default::default();
     let mine = matches!(u.role.as_str(), "driver" | "volunteer");
     if mine {
+        board.rides.clear();
+        board.calls.clear();
         board.members.retain(|id| *id == u.id);
         board.deliveries.retain(|d| d.operator.to_string() == u.id);
         board.lots.clear();
@@ -640,6 +679,20 @@ async fn create(r: Request) -> laravel::Result<Json<Detail>> {
     fail(n == 1, 409)?;
     detail(op, &u).await
 }
+// The same operator can be assigned to several operations. Lock the person
+// before checking other boards so concurrent reservations cannot overlap.
+async fn reserve_operator(
+    tx: &mut db::Transaction<'_>,
+    op: &str,
+    operator: Uuid,
+) -> laravel::Result<()> {
+    let who = operator.to_string();
+    db::query!(tx,"SELECT id FROM aidflow_users WHERE id::text={who} AND active AND approved AND NOT force_change AND role IN ('driver','volunteer','responder') FOR UPDATE").select_one().await?.or_abort(422)?;
+    let busy=db::query!(tx,"SELECT 1 FROM aidflow_ops o WHERE enabled AND id::text<>{op} AND (
+        EXISTS (SELECT 1 FROM jsonb_array_elements(o.snapshot->'rides') r WHERE r->>'driver'={who}) OR
+        EXISTS (SELECT 1 FROM jsonb_array_elements(o.snapshot->'deliveries') d WHERE d->>'operator'={who} AND d->>'status' NOT IN ('received','cancelled'))) LIMIT 1").select_one().await?.is_some();
+    check(!busy)
+}
 async fn change(r: Request) -> laravel::Result<Json<Detail>> {
     let u = auth::require(&r).await?;
     let e: Event = read(&r)?;
@@ -661,18 +714,42 @@ async fn change(r: Request) -> laravel::Result<Json<Detail>> {
             .await?
             .or_abort(422)?;
     }
-    if let Action::Dispatch { operator, .. } = &e.action {
-        check(auth::active_field_user(&operator.to_string()).await?)?;
+    let mut tx = db::begin().await?;
+    db::query!(
+        tx,
+        "SELECT 1 FROM aidflow_ops WHERE id::text={op} AND revision={rev} AND enabled FOR UPDATE"
+    )
+    .select_one()
+    .await?
+    .or_abort(409)?;
+    if let Action::Community { decision } = &e.action {
+        b.decide(&mut tx, &op, decision, e.nonce, &u).await?;
+    } else {
+        if let Action::Dispatch { operator, .. } = &e.action {
+            check(b.members.contains(&operator.to_string()))?;
+            reserve_operator(&mut tx, &op, *operator).await?;
+        }
+        if let Action::Publish { .. } = &e.action {
+            db::query!(tx, "SELECT pg_advisory_xact_lock(77012487)")
+                .select_one()
+                .await?;
+            let selector = serde_json::json!([{"id":nonce}]).to_string();
+            fail(db::query!(tx,"SELECT 1 FROM aidflow_ops WHERE enabled AND (snapshot->'calls') @> CAST({selector} AS text)::jsonb LIMIT 1").select_one().await?.is_none(),409)?;
+        }
+        if matches!(e.action, Action::Archive) {
+            community::ensure_resolved(&mut tx, &op).await?;
+        }
+        b.apply(&e.action, e.nonce, &u)?;
     }
-    b.apply(&e.action, e.nonce, &u)?;
     let active = !matches!(e.action, Action::Archive);
     let data = serde_json::to_string(&b)?;
-    let wrote=db::query!("WITH changed AS (
+    let wrote=db::query!(tx,"WITH changed AS (
  UPDATE aidflow_ops SET snapshot=CAST({data} AS text)::jsonb,revision=revision+1,updated=now(),enabled={active}
  WHERE id::text={op} AND revision={rev} AND enabled RETURNING id,revision)
  INSERT INTO aidflow_actions(op,actor,nonce,revision,action)
  SELECT id,CAST({uid} AS text)::uuid,CAST({nonce} AS text)::uuid,revision,CAST({action} AS text)::jsonb FROM changed").update().await?;
     fail(wrote == 1, 409)?;
+    tx.commit().await?;
     if !active || matches!(e.action, Action::Member { add: false, .. }) {
         crate::gps::cleanup().await?;
     }

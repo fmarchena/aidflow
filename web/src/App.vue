@@ -537,6 +537,9 @@ const metrics = computed(
         </button>
       </nav>
       <div class="tools">
+        <a class="field-link community-link" href="#ayudar">
+          <HandHeart />{{ t("Ayudar", "Give aid") }}
+        </a>
         <a
           class="field-link"
           href="#campo"
@@ -1507,6 +1510,13 @@ const metrics = computed(
 .field-link:hover {
   background: #cceee1;
 }
+.field-link.community-link {
+  background: var(--dark);
+  color: white;
+}
+.field-link.community-link:hover {
+  background: #006959;
+}
 .field-link svg:not(.terrain) {
   width: 15px;
   height: 15px;
@@ -1551,7 +1561,7 @@ const metrics = computed(
   outline-offset: -3px;
   border-radius: 6px;
 }
-@media (max-width: 1100px) {
+@media (max-width: 1210px) {
   .top {
     flex-wrap: wrap;
     gap: 0;
@@ -1596,7 +1606,7 @@ const metrics = computed(
     gap: 6px;
   }
 }
-@media (max-width: 380px) {
+@media (max-width: 460px) {
   .top .tools {
     gap: 2px;
   }
@@ -1613,6 +1623,28 @@ const metrics = computed(
   }
   .top .brand img {
     width: 30px;
+  }
+  .top .field-link svg,
+  .top .plain svg {
+    display: none;
+  }
+  .top .tools .plain {
+    padding-inline: 5px;
+  }
+  .top .tools .icon {
+    width: 30px;
+  }
+}
+@media (max-width: 348px) {
+  .top .brand {
+    font-size: 18px;
+    gap: 3px;
+  }
+  .top .brand img {
+    width: 24px;
+  }
+  .top .field-link {
+    padding-inline: 5px;
   }
 }
 

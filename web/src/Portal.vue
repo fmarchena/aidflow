@@ -12,6 +12,7 @@ import {
   UsersRound,
 } from "lucide-vue-next";
 const App = view(() => import("./App.vue"));
+const Community = view(() => import("./Community.vue"));
 const Security = view(() => import("./Security.vue"));
 import Login from "./Login.vue";
 const Users = view(() => import("./Users.vue"));
@@ -20,6 +21,7 @@ import { roleName, useAuth } from "./auth";
 
 const { user, pending, token, logout } = useAuth();
 const field = ref(location.hash === "#campo");
+const community = ref(location.hash === "#ayudar");
 const prefersEnglish = () =>
   (localStorage.getItem("lang") || navigator.language).slice(0, 2) !== "es";
 const en = ref(prefersEnglish());
@@ -39,13 +41,15 @@ function exit() {
 }
 function show() {
   const next = location.hash === "#campo";
-  if (next === field.value) return;
-  if (!next) exit();
-  else {
+  const help = location.hash === "#ayudar";
+  if (next === field.value && help === community.value) return;
+  if (field.value && !next) exit();
+  if (next || help) {
     en.value = prefersEnglish();
     document.documentElement.lang = t("es", "en");
   }
   field.value = next;
+  community.value = help;
   window.scrollTo(0, 0);
 }
 function hide() {
@@ -58,7 +62,8 @@ watch(
   },
 );
 onMounted(() => {
-  if (field.value) document.documentElement.lang = t("es", "en");
+  if (field.value || community.value)
+    document.documentElement.lang = t("es", "en");
   window.addEventListener("hashchange", show);
   window.addEventListener("pagehide", hide);
 });
@@ -69,7 +74,8 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <App v-if="!field" />
+  <Community v-if="community" :t="t" :en="en" @language="language" />
+  <App v-else-if="!field" />
   <template v-else>
     <header>
       <div class="wrap portal-top">

@@ -4,6 +4,8 @@
 
 ## Flujo de un piloto
 
+Consulta la [guía de convocatorias, donaciones y movilidad](ayudar.md) para solicitar ayuda al público. La bolsa de voluntariado y las cuentas operativas se gestionan por separado.
+
 1. En **Usuarios**, administración crea cuentas individuales y comprueba la identidad de cada titular. Activa cada cuenta desde **Pendientes → Gestionar → Activar cuenta → Confirmar**. Para el trabajo diario conviene asignar una cuenta de dirección a quien coordine y reservar administración para altas, cambios, revocaciones y recuperación. Distribuye el acceso inicial mediante un canal privado y verifica el cambio de contraseña. Consulta los [nueve roles y el segundo factor](usuarios.md).
 2. En **Campo**, administración o dirección crea una operación vacía. Usa un nombre breve y reconoce la operación seleccionada por su título y versión. Cada operación tiene sus propios equipos, inventarios y solicitudes.
 3. En **Red**, registra los centros que reciben lotes y los destinos que tienen necesidades. El mapa ubica el centro aproximado de cada localidad. Confirma en terreno dónde se realizará la entrega. Usa alias y evita direcciones privadas, historias clínicas y datos de beneficiarios.

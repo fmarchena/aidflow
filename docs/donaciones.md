@@ -4,6 +4,8 @@ Cada operación conserva por separado sus centros, catálogo, metas, reglas y of
 
 ## Configurar una operación
 
+Para abrir solicitudes en el [mapa público](ayudar.md) prepara primero la red y la demanda. Después publica desde **Convocatorias**. Las ofertas se incorporan a Donaciones tras su revisión inicial.
+
 1. En **Red** registra un centro de acopio y un destino. En **Suministros** crea el insumo con la unidad, peso y requisito de frío correctos. Usa una sola unidad para todas sus ofertas, lotes y entregas.
 2. En **Red** pulsa el destino en el mapa o la lista. La ficha muestra todas sus necesidades activas con unidades, entregado, asignado y falta por asignar. Elige una línea o un insumo diferente, ajusta la meta total y marca **Urgente** cuando proceda. Solo administración, dirección, almacén, despacho y primera respuesta pueden modificar las metas. El mínimo es la suma ya recibida y comprometida. Para retirar una necesidad sin movimientos guarda cero. Los símbolos del mapa cuentan líneas y evitan sumar kg con litros. Urgencia comunica prioridad al equipo y no crea despachos automáticamente.
 3. En **Donaciones → Política de donaciones**, administración o dirección decide cómo operar. El modo flexible mantiene las entradas ordinarias de **Suministros** por compatibilidad. Para trabajar exclusivamente mediante ofertas, activa **Exigir ingreso supervisado**. El servidor rechazará las entradas directas. El modo supervisado permite combinar las siguientes reglas.

@@ -4,6 +4,12 @@ A bilingual training simulator and private operations workspace for community re
 
 [Amplify Your Ideas](https://builder.aws.com/build/hackathons/f6996585-e410-3e91-911c-cffaf779e7ae/amplify-your-ideas) · **#social-good** · [MIT](LICENSE)
 
+## Public help map
+
+Open **Give aid** or `#ayudar` to find published requests by locality, offer goods as an individual or business, or register for volunteer work. Keep the private code for tracking. Explore the fictional preview when no calls are open. Registration does not grant access to Field.
+
+In **Field → Public calls**, managers choose which needs to publish, review submissions and plan travel, including spare seats in a volunteer's vehicle. Donation tracking follows physical lots through inspection, transfers, partial delivery and losses. See the [public map and coordinator guide](docs/ayudar.md).
+
 ## Field operations and external conditions
 
 In **Field → Network**, select a destination to inspect and edit requests. **Donations** tracks an offer through review, inspection and a single stock credit. Managers can require supervised intake, an independent reviewer, expiry margins, domestic sources or a cap based on outstanding network demand. See the [donation workflow](docs/donaciones.md) and [country-specific references](docs/marco-donaciones.md).

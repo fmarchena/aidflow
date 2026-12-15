@@ -296,6 +296,15 @@ async function submit() {
         </button>
       </div>
     </form>
+    <a v-if="!account" href="#ayudar" class="public-entry">
+      {{
+        t(
+          "Donar, ofrecer servicios o consultar mi ayuda",
+          "Donate, volunteer or track my offer",
+        )
+      }}
+      <ArrowRight />
+    </a>
     <p class="session-note">
       <ShieldCheck />{{
         t(
@@ -308,6 +317,18 @@ async function submit() {
 </template>
 
 <style scoped>
+.public-entry {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--dark);
+}
+.public-entry svg {
+  flex: 0 0 18px;
+}
 .access-gate {
   display: grid;
   gap: 17px;

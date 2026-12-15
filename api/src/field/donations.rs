@@ -6,15 +6,15 @@ use std::{collections::HashMap, sync::OnceLock};
 #[serde(deny_unknown_fields)]
 pub(super) struct Policy {
     pub(super) tracked: bool,
-    requested: bool,
-    min_days: u16,
-    expiry: bool,
-    local_only: bool,
-    independent: bool,
+    pub(super) requested: bool,
+    pub(super) min_days: u16,
+    pub(super) expiry: bool,
+    pub(super) local_only: bool,
+    pub(super) independent: bool,
 }
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum Source {
+pub(super) enum Source {
     Community,
     Company,
     Organization,
@@ -24,15 +24,15 @@ enum Source {
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Offer {
-    hub: Uuid,
-    item: Uuid,
-    qty: u32,
-    code: String,
-    expires: Option<Day>,
-    food: bool,
-    source: Source,
-    reference: String,
-    origin: String,
+    pub(super) hub: Uuid,
+    pub(super) item: Uuid,
+    pub(super) qty: u32,
+    pub(super) code: String,
+    pub(super) expires: Option<Day>,
+    pub(super) food: bool,
+    pub(super) source: Source,
+    pub(super) reference: String,
+    pub(super) origin: String,
 }
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -49,15 +49,15 @@ pub(super) enum Reason {
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Review {
-    id: Uuid,
-    qty: u32,
+    pub(super) id: Uuid,
+    pub(super) qty: u32,
     clearance: String,
 }
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Receipt {
-    id: Uuid,
-    qty: u32,
+    pub(super) id: Uuid,
+    pub(super) qty: u32,
     inspected: bool,
     temperature_ok: bool,
     reason: Option<Reason>,
@@ -65,7 +65,7 @@ pub(super) struct Receipt {
 
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub(super) enum Status {
     Offered,
     Approved,
     Received,
@@ -73,16 +73,16 @@ enum Status {
 }
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub(super) struct Donation {
-    id: Uuid,
-    offer: Offer,
-    status: Status,
+    pub(super) id: Uuid,
+    pub(super) offer: Offer,
+    pub(super) status: Status,
     author: String,
     offered_on: Day,
     approved_by: Option<String>,
-    review: Option<Review>,
+    pub(super) review: Option<Review>,
     resolved_by: Option<String>,
     closed_on: Option<Day>,
-    receipt: Option<Receipt>,
+    pub(super) receipt: Option<Receipt>,
     rejection: Option<Reason>,
 }
 impl Donation {
@@ -128,7 +128,7 @@ impl Board {
         Ok(())
     }
     // Covers a network-wide need, never double counts reserved stock or open transfers.
-    fn shortage(&self, item: Uuid, except: Uuid) -> u64 {
+    pub(super) fn shortage(&self, item: Uuid, except: Uuid) -> u64 {
         let need: u64 = self
             .needs
             .iter()
@@ -156,7 +156,7 @@ impl Board {
             .sum();
         need.saturating_sub(usable + incoming + approved)
     }
-    fn validate_offer(&self, o: &Offer) -> laravel::Result<bool> {
+    pub(super) fn validate_offer(&self, o: &Offer) -> laravel::Result<bool> {
         let hub = self.node(o.hub)?;
         let item = self.item(o.item)?;
         check(

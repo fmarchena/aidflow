@@ -49,6 +49,8 @@ export type Delivery = {
   note: string;
 };
 export type Board = {
+  calls: import("./community").Call[];
+  rides: { id: string; driver: string | null; vehicle: string | null }[];
   title: string;
   members: string[];
   nodes: Point[];

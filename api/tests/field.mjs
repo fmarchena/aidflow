@@ -347,3 +347,5 @@ await act(stock, wh.token, 409);
 console.log(
   "PASS field roles, scoped reads, FEFO, concurrency, manual proof, discrepancies, archive",
 );
+const { communitySuite } = await import("./community.mjs");
+await communitySuite({ call, key, manager, driver, watch, wh });
