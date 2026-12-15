@@ -1,0 +1,49 @@
+# Señales externas de AidFlow
+
+`collector.py` se ejecuta una vez y termina. Usa la biblioteca estándar de Python 3.13, certificados HTTPS y el catálogo público `api/src/places.json`. Nunca recibe posiciones de vehículos, identificadores de operaciones ni datos de personas. Solo envía a los proveedores las coordenadas públicas de puntos del catálogo cuando hace falta. Para una prueba sin red y otra con red, sin publicar, desde `feeds/`:
+
+```sh
+python3 -B -m unittest -v
+python3 -B collector.py --dry-run --source open_meteo --source cbp
+```
+
+`--dry-run` imprime una línea JSON por lote en la salida estándar. Omitir `--source` selecciona todas las fuentes. Las llamadas a proveedores consumen cuota también en este modo. Los datos de prueba de `test_collector.py` son ficticios y solo se usan en las pruebas.
+
+## Ejecución
+
+El proceso normal se inicia cada diez minutos con `python3 -B /app/collector.py`. Evita ejecuciones solapadas y reintentos en bucle. No necesita base de datos, acceso al almacenamiento de operaciones ni un volumen persistente. La caché, deduplicación y caducidad pertenecen a la API.
+
+| Variable | Uso |
+|---|---|
+| `AIDFLOW_PLACES` | Ruta del archivo de localidades. En el contenedor, `/app/places.json`. |
+| `AIDFLOW_COLLECTOR_TOKEN` | Secreto de al menos 32 caracteres compartido únicamente con la API. Se envía como Bearer en el POST interno. |
+| `AIDFLOW_IMPORT_HOST` | Host canónico que valida la API si se contacta su servicio interno. Renderizar `INGRESS_HOST` en el manifiesto del recolector. |
+| `AIDFLOW_IMPORT_URL` | Por defecto `http://api/api/aidflow/signals/import` dentro del espacio de nombres de confianza. Usa HTTPS al salir del clúster. |
+| `AIDFLOW_PRIME=1` | Carga inicial **solo de clima**. Ejecución única en un trabajo separado antes del cron, con al menos 300 segundos de plazo. |
+| `OPEN_METEO_API_KEY` | Opcional para el servicio contratado. Activa el dominio `customer-api.open-meteo.com`. |
+| `AIDFLOW_TRAFFIC_PLACES` | Opcional. Uno a cuatro IDs públicos de `places.json` separados por comas sustituyen la rotación predeterminada. Ejemplo para Panamá y Santiago, `1159150667,1159136879`. Se consultan cada diez minutos si hay clave y cobertura. |
+| `TOMTOM_API_KEY` | Opcional. Solo configurar si el contrato admite la consulta, presentación y caché temporal previstas. |
+
+Las claves se proporcionan mediante secretos del entorno. No las pases como argumentos. La salida de diagnóstico evita URL de peticiones y cuerpos de error. Evita registrar consultas completas en proxies porque los proveedores pueden recibir sus claves en parámetros HTTPS. Se rechazan redirecciones.
+
+Cada POST contiene `source`, `fetched` (segundos Unix UTC de la consulta), `status` y `rows`. Límite de 75 registros y 29 000 bytes por lote. El campo `at` indica la hora propia del dato salvo en TomTom, donde indica el muestreo. La API no debe renovar el dato subyacente por el mero hecho de volver a consultarlo.
+
+- `ok` con lista vacía indica una consulta correcta sin registros que cumplan los filtros.
+- `unconfigured` indica que falta una clave opcional. `error` indica que no se pudo consultar o validar la fuente.
+- Los fallos de un proveedor se notifican sin detener a los demás. Un fallo de entrega a la API devuelve un código de salida distinto de cero. La carga inicial también se detiene ante un error del proveedor para no repetir peticiones con una cuota agotada.
+
+## Cobertura y límites
+
+**Clima.** [Open-Meteo](https://open-meteo.com/) ofrece [condiciones actuales modeladas](https://open-meteo.com/en/docs) a intervalos de quince minutos. Puede interpolar datos horarios. La coordenada representa una celda del modelo. La temperatura es a 2 m en °C, la lluvia y otras precipitaciones se acumulan en los 15 minutos anteriores en mm y el viento y las ráfagas se expresan a 10 m en km/h. Se conserva el código de tiempo WMO. No se sustituyen datos faltantes por cero.
+
+La programación consulta Ciudad de Panamá, Santiago, David, Colón, Chitré y La Palma cada diez minutos. Las demás 617 localidades se reparten en doce grupos, uno por turno. Con el catálogo actual hay 57 o 58 puntos por consulta y 8 268 puntos al día. El arranque completo añade 623 puntos en doce grupos de hasta 55 con una pausa de 65 s al alcanzar 330. Aun contando cada punto como llamada, una carga inicial y 31 días regulares suman 256 931 puntos. Verifica antes de ampliar el catálogo los [límites por aplicación e IP](https://open-meteo.com/en/pricing) de 600 por minuto, 5 000 por hora, 10 000 por día y 300 000 por mes. El acceso gratuito está restringido al [uso no comercial](https://open-meteo.com/en/terms). Muestra atribución visible con enlace a Open-Meteo y a [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), señalando que AidFlow selecciona y normaliza los campos y calcula los efectos. Vigencia máxima de 150 minutos desde el tiempo del modelo.
+
+**Alertas.** Se filtran las últimas 24 horas en el área de 57° S a 34° N y de 120° O a 31° O, omitiendo el cuadrante al norte de 25° N y al este de 96° O. Incluye los puntos del catálogo, las Antillas, las Guayanas y aguas vecinas. Es un filtro regional aproximado que puede incluir sucesos cercanos en países vecinos. Los eventos se consideran vigentes por un máximo de 30 minutos desde la consulta y 24 horas desde su propia fecha. Las fuentes pueden documentar el mismo sismo bajo identificadores distintos.
+
+- [GDACS, ONU y Comisión Europea](https://www.gdacs.org/feed_reference.aspx) publica RSS de dominio público. Se consulta el boletín semanal para recoger también actualizaciones de incendios e inundaciones de mayor duración. Solo se incluyen registros actuales con hora de origen reciente en sismos u hora de publicación reciente en los demás casos. Sus [estimaciones automáticas](https://www.gdacs.org/About/termofuse.aspx) pueden cambiar y no sustituyen las alertas oficiales locales.
+- [USGS Earthquake Hazards Program](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) publica GeoJSON de sismos de magnitud 4,5 o mayor del último día. Un rechazo HTTP se comunica como error, sin intentar saltar restricciones.
+- El nivel normalizado es 0 si falta clasificación, 1 para verde, 2 para amarillo o naranja y 3 para rojo. El nivel no se deduce de la magnitud. El radio es un **supuesto del ejercicio**, no el perímetro real. En km se usan 100 para EQ y TS, 50 para FL y VO, 200 para TC, 30 para WF y 150 para DR.
+
+**Cruces.** [CBP Border Wait Times](https://bwt.cbp.gov/) publica [estimaciones](https://bwt.cbp.gov/mfaq.html) mediante [XML público](https://bwt.cbp.gov/xml/bwt.xml). El recolector asocia doce cruces con Tijuana, Mexicali, Ciudad Juárez, Nuevo Laredo, Reynosa y Matamoros. Solo recoge espera en minutos para vehículos particulares en carriles estándar abiertos, de México a EE. UU. Usa la fecha y la zona horaria publicadas para ese carril y descarta datos con más de 90 minutos. No extrapoles estos valores a tráfico urbano, carga o cruces en sentido contrario.
+
+**Tráfico puntual opcional.** [TomTom Flow Segment Data](https://docs.tomtom.com/traffic-api/documentation/tomtom-maps/v1/traffic-flow/flow-segment-data) informa de la vía más próxima al punto consultado. Solo se retienen velocidad actual y libre en km/h, confianza de 0 a 1 y cierre, durante 20 minutos. No se guarda la geometría. La selección incluye Ciudad de Panamá en cada ciclo y tres de nueve capitales rotativas cada diez minutos. La disponibilidad varía según cobertura. Cuatro consultas por ciclo suman 17 856 en 31 días, por debajo de las 20 000 mensuales indicadas para este producto en [precios de TomTom](https://docs.tomtom.com/pricing). Verifica el plan, sus términos de almacenamiento y atribución y la cuota compartida antes de activarlo. Una muestra no representa toda una ciudad ni todo un recorrido.

@@ -35,6 +35,7 @@ import {
   Download,
   HandHeart,
   Boxes,
+  LockKeyhole,
 } from "lucide-vue-next";
 import { useOperation } from "./useOperation";
 import Strategy from "./Strategy.vue";
@@ -535,6 +536,15 @@ const metrics = computed(
         </button>
       </nav>
       <div class="tools">
+        <a
+          class="field-link"
+          href="#campo"
+          :title="
+            t('Acceso a operaciones de campo', 'Field operations sign-in')
+          "
+        >
+          <LockKeyhole />{{ t("Campo", "Field") }}
+        </a>
         <button
           class="plain"
           @click="en = !en"
@@ -1435,6 +1445,63 @@ const metrics = computed(
 </template>
 
 <style scoped>
+.field-link {
+  color: var(--dark);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 11px;
+  background: var(--pale);
+  border-radius: 9px;
+  gap: 6px;
+}
+.field-link:hover {
+  background: #cceee1;
+}
+.field-link svg:not(.terrain) {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 1160px) {
+  .top {
+    gap: 2%;
+  }
+  nav {
+    gap: 14px;
+  }
+  .tools {
+    gap: 10px;
+  }
+}
+@media (min-width: 761px) and (max-width: 880px) {
+  .top {
+    gap: 1%;
+  }
+  .top nav {
+    gap: 10px;
+  }
+  .top .tools {
+    gap: 5px;
+  }
+  .top .brand {
+    font-size: 22px;
+  }
+  .field-link {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 370px) {
+  .field-link {
+    font-size: 12px;
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .field-link svg:not(.terrain) {
+    display: none;
+  }
+  .top .tools {
+    gap: 2px;
+  }
+}
 .map-summary {
   display: flex;
   align-items: center;

@@ -17,6 +17,8 @@ export type Bulletin = {
   km: number;
 };
 export type Motion = {
+  env_out?: number;
+  env_return?: number;
   blocked: boolean;
   legs: { start: number; end: number; from: number; to: number }[];
   detour: boolean;
@@ -134,6 +136,27 @@ export type Trip = {
   lost: number;
 };
 export type Live = {
+  radar?: {
+    enabled: boolean;
+    crossing: string | null;
+    checked: number;
+    conditions: {
+      base: number;
+      source: string;
+      road: number;
+      air: number;
+      sea: number;
+      minutes: number;
+      until: number;
+    }[];
+    applied: {
+      source: string;
+      key: string;
+      base: number;
+      at: number;
+      stamp: number;
+    }[];
+  };
   director?: { next: number; remaining: number; seed: number } | null;
   care: CareState;
   hazards: Hazard[];
@@ -159,6 +182,7 @@ export type Live = {
 export type Editor =
   "add_base" | "donate" | "join" | "fleet" | "access" | "need";
 export type Command =
+  | { type: "monitor"; enabled: boolean; crossing: string | null }
   | { type: "bay"; base: number; minutes: number; slots: number }
   | {
       type: "inspect";

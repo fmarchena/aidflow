@@ -44,6 +44,8 @@ spec:
           envFrom:
             - secretRef: {name: api}
           env:
+            - name: AIDFLOW_COLLECTOR_TOKEN
+              valueFrom: {secretKeyRef: {name: aidflow-intake, key: token, optional: true}}
             - {name: APP_ENV, value: production}
             - {name: APP_URL, value: "https://INGRESS_HOST"}
             - {name: APP_DEBUG, value: "false"}

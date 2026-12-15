@@ -153,6 +153,10 @@ const past = computed(() =>
     .sort((a, b) => b.end - a.end),
 );
 const descriptions = computed<Record<string, string>>(() => ({
+  signal: t(
+    "Demora por condiciones externas",
+    "Delay from external conditions",
+  ),
   warning: t("Aviso anticipado", "Advance warning"),
   impact: t("Comienza el impacto", "Impact begins"),
   recovery: t("Comienza la recuperación", "Recovery begins"),

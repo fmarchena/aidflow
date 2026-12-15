@@ -21,8 +21,12 @@ pub fn known(id: u32) -> bool {
     place(id).is_some()
 }
 pub fn distance(from: u32, to: u32) -> f64 {
-    let a = place(from).unwrap();
     let b = place(to).unwrap();
+    range_km(from, b.lat, b.lon)
+}
+pub fn range_km(from: u32, lat: f64, lon: f64) -> f64 {
+    let a = place(from).unwrap();
+    let b = Place { lat, lon };
     let h = ((a.lat - b.lat).to_radians() / 2.).sin().powi(2)
         + a.lat.to_radians().cos()
             * b.lat.to_radians().cos()

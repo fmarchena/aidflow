@@ -1,0 +1,665 @@
+//! Durable field operations. A separate namespace from expiring simulation capabilities.
+//! Explicit events, single-writer compare-and-swap and an append-only action log.
+use crate::{
+    auth::{self, User},
+    availability::Day,
+    logistics::known,
+    scenario::label,
+};
+use laravel::{db, prelude::*};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub fn register(r: &mut Router) {
+    r.get("/aidflow/field/list", list);
+    r.post("/aidflow/field/create", create);
+    r.post("/aidflow/field/show", show);
+    r.post("/aidflow/field/change", change);
+}
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Node {
+    id: Uuid,
+    name: String,
+    place: u32,
+    hub: bool,
+}
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Vehicle {
+    id: Uuid,
+    name: String,
+    kind: String,
+    capacity: u32,
+    cold: bool,
+}
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+struct Item {
+    id: Uuid,
+    name: String,
+    unit: String,
+    grams: u32,
+    cold: bool,
+}
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+struct Lot {
+    hub: Uuid,
+    item: Uuid,
+    code: String,
+    expires: Option<Day>,
+    qty: u32,
+}
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+struct Need {
+    site: Uuid,
+    item: Uuid,
+    qty: u32,
+    served: u32,
+}
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+struct Delivery {
+    id: Uuid,
+    from: Uuid,
+    to: Uuid,
+    operator: Uuid,
+    vehicle: Uuid,
+    item: Uuid,
+    qty: u32,
+    manifest: Vec<Lot>,
+    status: String,
+    received: u32,
+    loss: u32,
+    note: String,
+}
+#[derive(Default, Deserialize, Serialize, Clone, Debug)]
+struct Board {
+    title: String,
+    members: Vec<String>,
+    nodes: Vec<Node>,
+    vehicles: Vec<Vehicle>,
+    items: Vec<Item>,
+    lots: Vec<Lot>,
+    needs: Vec<Need>,
+    deliveries: Vec<Delivery>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    op: Uuid,
+    title: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Read {
+    op: Uuid,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Event {
+    op: Uuid,
+    nonce: Uuid,
+    revision: i32,
+    action: Action,
+}
+#[derive(Deserialize, Serialize, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+    Member {
+        id: Uuid,
+        add: bool,
+    },
+    Point {
+        node: Node,
+    },
+    Vehicle {
+        vehicle: Vehicle,
+    },
+    Product {
+        name: String,
+        unit: String,
+        grams: u32,
+        cold: bool,
+    },
+    Stock {
+        hub: Uuid,
+        item: Uuid,
+        code: String,
+        expires: Option<Day>,
+        qty: u32,
+    },
+    Need {
+        site: Uuid,
+        item: Uuid,
+        qty: u32,
+    },
+    Dispatch {
+        from: Uuid,
+        to: Uuid,
+        operator: Uuid,
+        vehicle: Uuid,
+        item: Uuid,
+        qty: u32,
+    },
+    Move {
+        id: Uuid,
+        status: String,
+    },
+    Receive {
+        id: Uuid,
+        received: u32,
+        note: String,
+    },
+    Archive,
+}
+fn manager(r: &str) -> bool {
+    matches!(r, "admin" | "manager")
+}
+fn can(role: &str, a: &Action) -> bool {
+    if manager(role) {
+        return true;
+    }
+    match a {
+        Action::Member { .. } | Action::Archive | Action::Point { .. } => false,
+        Action::Vehicle { .. } | Action::Dispatch { .. } => role == "dispatcher",
+        Action::Product { .. } | Action::Stock { .. } | Action::Receive { .. } => {
+            role == "warehouse"
+        }
+        Action::Need { .. } => matches!(role, "warehouse" | "dispatcher" | "responder"),
+        Action::Move { .. } => matches!(role, "dispatcher" | "driver" | "volunteer" | "responder"),
+    }
+}
+fn fail(ok: bool, code: u16) -> laravel::Result<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(laravel::abort(code))
+    }
+}
+fn read<T: serde::de::DeserializeOwned>(r: &Request) -> laravel::Result<T> {
+    let bytes = r.content().or_abort(400)?;
+    fail(bytes.len() <= 4096, 413)?;
+    serde_json::from_slice(bytes.as_ref()).map_err(|_| laravel::abort(422))
+}
+fn check(b: bool) -> laravel::Result<()> {
+    fail(b, 422)
+}
+fn count(q: u32) -> bool {
+    (1..=1_000_000).contains(&q)
+}
+fn field_role(role: &str) -> bool {
+    matches!(role, "driver" | "volunteer" | "responder")
+}
+impl Board {
+    fn node(&self, id: Uuid) -> laravel::Result<&Node> {
+        self.nodes.iter().find(|n| n.id == id).or_abort(422)
+    }
+    fn item(&self, id: Uuid) -> laravel::Result<&Item> {
+        self.items.iter().find(|n| n.id == id).or_abort(422)
+    }
+    fn credit(&mut self, l: Lot) -> laravel::Result<()> {
+        if let Some(x) = self.lots.iter_mut().find(|x| {
+            x.hub == l.hub && x.item == l.item && x.code == l.code && x.expires == l.expires
+        }) {
+            x.qty = x.qty.checked_add(l.qty).or_abort(422)?;
+        } else {
+            check(self.lots.len() < 5000)?;
+            self.lots.push(l)
+        }
+        Ok(())
+    }
+    fn reserved(&self, to: Uuid, item: Uuid) -> u64 {
+        self.deliveries
+            .iter()
+            .filter(|d| d.to == to && d.item == item && d.active())
+            .map(|d| u64::from(d.qty))
+            .sum()
+    }
+    fn apply(&mut self, a: &Action, id: Uuid, user: &User) -> laravel::Result<()> {
+        fail(can(&user.role, a), 403)?;
+        let today = Day::today();
+        match a {
+            Action::Member { id, add } => {
+                let who = id.to_string();
+                if *add {
+                    check(!self.members.contains(&who) && self.members.len() < 300)?;
+                    self.members.push(who)
+                } else {
+                    check(
+                        user.id != who
+                            && self.members.contains(&who)
+                            && !self
+                                .deliveries
+                                .iter()
+                                .any(|d| d.operator == *id && d.active()),
+                    )?;
+                    self.members.retain(|u| u != &who)
+                }
+            }
+            Action::Point { node } => {
+                check(
+                    self.nodes.len() < 200
+                        && known(node.place)
+                        && label(&node.name, 60)
+                        && !self
+                            .nodes
+                            .iter()
+                            .any(|n| n.id == node.id || n.name.eq_ignore_ascii_case(&node.name)),
+                )?;
+                self.nodes.push(node.clone())
+            }
+            Action::Vehicle { vehicle: v } => {
+                check(
+                    self.vehicles.len() < 500
+                        && label(&v.name, 42)
+                        && count(v.capacity)
+                        && matches!(
+                            v.kind.as_str(),
+                            "truck"
+                                | "car"
+                                | "bike"
+                                | "boat"
+                                | "plane"
+                                | "small_plane"
+                                | "helicopter"
+                                | "ambulance"
+                        )
+                        && !self
+                            .vehicles
+                            .iter()
+                            .any(|x| x.id == v.id || x.name.eq_ignore_ascii_case(&v.name)),
+                )?;
+                self.vehicles.push(v.clone())
+            }
+            Action::Product {
+                name,
+                unit,
+                grams,
+                cold,
+            } => {
+                check(
+                    self.items.len() < 500
+                        && label(name, 46)
+                        && label(unit, 16)
+                        && count(*grams)
+                        && !self.items.iter().any(|x| x.name.eq_ignore_ascii_case(name)),
+                )?;
+                self.items.push(Item {
+                    id,
+                    name: name.clone(),
+                    unit: unit.clone(),
+                    grams: *grams,
+                    cold: *cold,
+                })
+            }
+            Action::Stock {
+                hub,
+                item,
+                code,
+                expires,
+                qty,
+            } => {
+                self.item(*item)?;
+                check(
+                    self.node(*hub)?.hub
+                        && label(code, 36)
+                        && count(*qty)
+                        && expires.is_none_or(|d| d >= today)
+                        && !self
+                            .lots
+                            .iter()
+                            .any(|l| l.code == *code && l.item == *item && l.expires != *expires),
+                )?;
+                self.credit(Lot {
+                    hub: *hub,
+                    item: *item,
+                    code: code.clone(),
+                    expires: *expires,
+                    qty: *qty,
+                })?
+            }
+            Action::Need { site, item, qty } => {
+                self.item(*item)?;
+                check(!self.node(*site)?.hub && *qty <= 1_000_000)?;
+                let reserved = self.reserved(*site, *item);
+                if let Some(n) = self
+                    .needs
+                    .iter_mut()
+                    .find(|n| n.site == *site && n.item == *item)
+                {
+                    check(u64::from(*qty) >= u64::from(n.served) + reserved)?;
+                    n.qty = *qty;
+                } else {
+                    check(*qty > 0)?;
+                    self.needs.push(Need {
+                        site: *site,
+                        item: *item,
+                        qty: *qty,
+                        served: 0,
+                    })
+                }
+            }
+            Action::Dispatch {
+                from,
+                to,
+                operator,
+                vehicle,
+                item,
+                qty,
+            } => {
+                let product = self.item(*item)?;
+                let v = self
+                    .vehicles
+                    .iter()
+                    .find(|x| x.id == *vehicle)
+                    .or_abort(422)?;
+                check(
+                    from != to
+                        && self.node(*from)?.hub
+                        && count(*qty)
+                        && self.members.contains(&operator.to_string())
+                        && (!product.cold || v.cold)
+                        && u64::from(*qty) * u64::from(product.grams)
+                            <= u64::from(v.capacity) * 1000,
+                )?;
+                check(
+                    !self
+                        .deliveries
+                        .iter()
+                        .any(|d| d.active() && (d.vehicle == *vehicle || d.operator == *operator)),
+                )?;
+                if !self.node(*to)?.hub {
+                    let n = self
+                        .needs
+                        .iter()
+                        .find(|n| n.site == *to && n.item == *item)
+                        .or_abort(422)?;
+                    check(
+                        self.reserved(*to, *item) + u64::from(*qty) <= u64::from(n.qty - n.served),
+                    )?
+                }
+                let mut manifest = vec![];
+                let mut remaining = *qty;
+                self.lots.sort_by_key(|l| (l.expires.is_none(), l.expires));
+                for l in self.lots.iter_mut().filter(|l| {
+                    l.hub == *from && l.item == *item && l.expires.is_none_or(|d| d >= today)
+                }) {
+                    if remaining == 0 {
+                        break;
+                    }
+                    let take = remaining.min(l.qty);
+                    manifest.push(Lot {
+                        qty: take,
+                        ..l.clone()
+                    });
+                    l.qty -= take;
+                    remaining -= take
+                }
+                check(remaining == 0 && self.deliveries.len() < 5000)?;
+                self.lots.retain(|l| l.qty > 0);
+                self.deliveries.push(Delivery {
+                    id,
+                    from: *from,
+                    to: *to,
+                    operator: *operator,
+                    vehicle: *vehicle,
+                    item: *item,
+                    qty: *qty,
+                    manifest,
+                    status: "reserved".into(),
+                    received: 0,
+                    loss: 0,
+                    note: String::new(),
+                });
+            }
+            Action::Move { id, status } => {
+                let j = self
+                    .deliveries
+                    .iter_mut()
+                    .find(|d| d.id == *id)
+                    .or_abort(422)?;
+                if field_role(&user.role) {
+                    fail(
+                        j.operator.to_string() == user.id && status != "cancelled",
+                        403,
+                    )?
+                }
+                check(matches!(
+                    (j.status.as_str(), status.as_str()),
+                    ("reserved", "en_route" | "cancelled") | ("en_route", "arrived")
+                ))?;
+                if status == "en_route" {
+                    check(
+                        j.manifest
+                            .iter()
+                            .all(|l| l.expires.is_none_or(|d| d >= today)),
+                    )?
+                }
+                j.status = status.clone();
+                if status == "cancelled" {
+                    for l in j.manifest.clone() {
+                        self.credit(l)?
+                    }
+                }
+            }
+            Action::Receive { id, received, note } => {
+                let j = self
+                    .deliveries
+                    .iter_mut()
+                    .find(|d| d.id == *id)
+                    .or_abort(422)?;
+                check(
+                    j.status == "arrived"
+                        && *received <= j.qty
+                        && (*received == j.qty || !note.is_empty())
+                        && (note.is_empty() || label(note, 120)),
+                )?;
+                j.status = "received".into();
+                j.received = *received;
+                j.loss = j.qty - *received;
+                j.note = note.clone();
+                let d = j.clone();
+                let hub = self.node(d.to)?.hub;
+                let mut total = *received;
+                for lot in &d.manifest {
+                    if lot.expires.is_some_and(|e| e < today) {
+                        continue;
+                    }
+                    let qty = total.min(lot.qty);
+                    if qty > 0 && hub {
+                        self.credit(Lot {
+                            hub: d.to,
+                            qty,
+                            ..lot.clone()
+                        })?
+                    }
+                    total -= qty;
+                }
+                check(total == 0)?;
+                if !hub {
+                    self.needs
+                        .iter_mut()
+                        .find(|n| n.site == d.to && n.item == d.item)
+                        .or_abort(422)?
+                        .served += *received
+                }
+            }
+            Action::Archive => check(!self.deliveries.iter().any(Delivery::active))?,
+        }
+        Ok(())
+    }
+}
+impl Delivery {
+    fn active(&self) -> bool {
+        !matches!(self.status.as_str(), "cancelled" | "received")
+    }
+}
+
+pub(crate) async fn access(op: &str, user: &User) -> laravel::Result<()> {
+    let admin = user.role == "admin";
+    let uid = &user.id;
+    db::query!("SELECT 1 FROM aidflow_ops WHERE id::text={op} AND enabled AND ({admin} OR jsonb_exists(snapshot->'members',{uid}))").select_one().await?.or_abort(403)?;
+    Ok(())
+}
+pub(crate) async fn member(op: &str, id: &str) -> laravel::Result<bool> {
+    Ok(db::query!("SELECT 1 FROM aidflow_ops WHERE id::text={op} AND enabled AND jsonb_exists(snapshot->'members',{id})").select_one().await?.is_some())
+}
+pub(crate) async fn vehicle(op: &str, id: &str) -> laravel::Result<bool> {
+    Ok(db::query!("SELECT 1 FROM aidflow_ops o, jsonb_array_elements(o.snapshot->'vehicles') v WHERE o.id::text={op} AND enabled AND v->>'id'={id}").select_one().await?.is_some())
+}
+async fn list(r: Request) -> laravel::Result<Json<serde_json::Value>> {
+    let u = auth::require(&r).await?;
+    let admin = u.role == "admin";
+    let uid = u.id;
+    let row=db::query!("SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'title',snapshot->>'title','enabled',enabled,'revision',revision) ORDER BY enabled DESC,updated DESC),'[]')::text AS result FROM aidflow_ops WHERE {admin} OR jsonb_exists(snapshot->'members',{uid})").select_one().await?.or_abort(500)?;
+    let raw: String = row.try_get("result")?;
+    Ok(Json(serde_json::from_str(&raw)?))
+}
+#[derive(Serialize)]
+struct Detail {
+    id: String,
+    enabled: bool,
+    revision: i32,
+    board: Board,
+    crew: serde_json::Value,
+    directory: serde_json::Value,
+    history: serde_json::Value,
+}
+async fn load(op: &str, u: &User) -> laravel::Result<(Board, bool, i32)> {
+    let admin = u.role == "admin";
+    let uid = &u.id;
+    let row=db::query!("SELECT snapshot::text AS raw,enabled,revision FROM aidflow_ops WHERE id::text={op} AND ({admin} OR jsonb_exists(snapshot->'members',{uid}))").select_one().await?.or_abort(404)?;
+    let raw: String = row.try_get("raw")?;
+    Ok((
+        serde_json::from_str(&raw)?,
+        row.try_get("enabled")?,
+        row.try_get("revision")?,
+    ))
+}
+async fn detail(op: String, u: &User) -> laravel::Result<Json<Detail>> {
+    let (mut board, enabled, revision) = load(&op, u).await?;
+    let mine = matches!(u.role.as_str(), "driver" | "volunteer");
+    if mine {
+        board.members.retain(|id| *id == u.id);
+        board.deliveries.retain(|d| d.operator.to_string() == u.id);
+        board.lots.clear();
+        board.needs.clear();
+    }
+    let people = serde_json::to_string(&board.members)?;
+    let all = manager(&u.role);
+    let row=db::query!("WITH people AS (SELECT id,username,role,active,NOT force_change AS ready,jsonb_exists(CAST({people} AS text)::jsonb,id::text) AS assigned FROM aidflow_users)
+ SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'username',username,'role',role,'active',active,'ready',ready) ORDER BY username) FILTER(WHERE assigned),'[]')::text AS crew,
+ COALESCE(jsonb_agg(jsonb_build_object('id',id,'username',username,'role',role) ORDER BY username) FILTER(WHERE NOT assigned AND active AND {all} AND role!='admin'),'[]')::text AS directory FROM people").select_one().await?.or_abort(500)?;
+    let crew: String = row.try_get("crew")?;
+    let directory: String = row.try_get("directory")?;
+    let history = if mine {
+        "[]".to_owned()
+    } else {
+        db::query!("SELECT COALESCE(jsonb_agg(t ORDER BY revision DESC),'[]')::text AS history FROM (SELECT a.revision,a.at,u.username,a.action FROM aidflow_actions a JOIN aidflow_users u ON u.id=a.actor WHERE op::text={op} ORDER BY revision DESC LIMIT 100)t").select_one().await?.or_abort(500)?.try_get("history")?
+    };
+    Ok(Json(Detail {
+        id: op,
+        enabled,
+        revision,
+        board,
+        crew: serde_json::from_str(&crew)?,
+        directory: serde_json::from_str(&directory)?,
+        history: serde_json::from_str(&history)?,
+    }))
+}
+async fn show(r: Request) -> laravel::Result<Json<Detail>> {
+    let user = auth::require(&r).await?;
+    let arg: Read = read(&r)?;
+    detail(arg.op.to_string(), &user).await
+}
+async fn create(r: Request) -> laravel::Result<Json<Detail>> {
+    let u = auth::require(&r).await?;
+    fail(manager(&u.role), 403)?;
+    let arg: Create = read(&r)?;
+    check(label(&arg.title, 64) && !arg.op.is_nil())?;
+    let uid = &u.id;
+    let op = arg.op.to_string();
+    let board = Board {
+        title: arg.title,
+        members: vec![uid.clone()],
+        ..Board::default()
+    };
+    let raw = serde_json::to_string(&board)?;
+    let n=db::query!("WITH ins AS (INSERT INTO aidflow_ops(id,snapshot) VALUES(CAST({op} AS text)::uuid,CAST({raw} AS text)::jsonb) ON CONFLICT DO NOTHING RETURNING id) INSERT INTO aidflow_actions(op,actor,nonce,revision,action) SELECT id,CAST({uid} AS text)::uuid,id,1,jsonb_build_object('type','create') FROM ins").update().await?;
+    fail(n == 1, 409)?;
+    detail(op, &u).await
+}
+async fn change(r: Request) -> laravel::Result<Json<Detail>> {
+    let u = auth::require(&r).await?;
+    let e: Event = read(&r)?;
+    let op = e.op.to_string();
+    let nonce = e.nonce.to_string();
+    let uid = &u.id;
+    let (mut b, enabled, rev) = load(&op, &u).await?;
+    let action = serde_json::to_string(&e.action)?;
+    if let Some(row)=db::query!("SELECT (actor::text={uid} AND action=CAST({action} AS text)::jsonb) AS same FROM aidflow_actions WHERE op::text={op} AND nonce::text={nonce}").select_one().await?{
+ fail(row.try_get("same")?,409)?;
+ return detail(op,&u).await
+ }
+    fail(enabled && e.revision == rev, 409)?;
+    fail(can(&u.role, &e.action), 403)?;
+    if let Action::Member { id, add: true } = &e.action {
+        let key = id.to_string();
+        db::query!("SELECT 1 FROM aidflow_users WHERE active AND id::text={key} AND role!='admin'")
+            .select_one()
+            .await?
+            .or_abort(422)?;
+    }
+    if let Action::Dispatch { operator, .. } = &e.action {
+        check(auth::active_field_user(&operator.to_string()).await?)?;
+    }
+    b.apply(&e.action, e.nonce, &u)?;
+    let active = !matches!(e.action, Action::Archive);
+    let data = serde_json::to_string(&b)?;
+    let wrote=db::query!("WITH changed AS (
+ UPDATE aidflow_ops SET snapshot=CAST({data} AS text)::jsonb,revision=revision+1,updated=now(),enabled={active}
+ WHERE id::text={op} AND revision={rev} AND enabled RETURNING id,revision)
+ INSERT INTO aidflow_actions(op,actor,nonce,revision,action)
+ SELECT id,CAST({uid} AS text)::uuid,CAST({nonce} AS text)::uuid,revision,CAST({action} AS text)::jsonb FROM changed").update().await?;
+    fail(wrote == 1, 409)?;
+    if !active || matches!(e.action, Action::Member { add: false, .. }) {
+        crate::gps::cleanup().await?;
+    }
+    detail(op, &u).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn field_permissions_distinguish_stock_and_disbursement() {
+        let a = Action::Stock {
+            hub: Uuid::nil(),
+            item: Uuid::nil(),
+            qty: 4,
+            code: "W1".into(),
+            expires: None,
+        };
+        for role in [
+            "driver",
+            "observer",
+            "responder",
+            "auditor",
+            "volunteer",
+            "dispatcher",
+        ] {
+            assert!(!can(role, &a))
+        }
+        for role in ["manager", "admin", "warehouse"] {
+            assert!(can(role, &a))
+        }
+        assert!(!can("dispatcher", &Action::Archive));
+        assert!(can(
+            "responder",
+            &Action::Need {
+                site: Uuid::nil(),
+                item: Uuid::nil(),
+                qty: 40
+            }
+        ));
+    }
+}

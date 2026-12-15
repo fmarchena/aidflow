@@ -5,6 +5,7 @@ mod care;
 mod events;
 mod http;
 mod motion;
+mod radar;
 use crate::{
     availability::Day,
     logistics::{distance, known},
@@ -212,6 +213,10 @@ struct Trip {
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    Monitor {
+        enabled: bool,
+        crossing: Option<String>,
+    },
     Bay {
         base: usize,
         minutes: u32,
@@ -311,6 +316,8 @@ enum Command {
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Live {
+    #[serde(default)]
+    radar: radar::Radar,
     #[serde(default)]
     director: Option<events::Director>,
     #[serde(default)]
@@ -461,6 +468,7 @@ impl Live {
             links: Default::default(),
             hazards: Default::default(),
             bulletins: Default::default(),
+            radar: Default::default(),
             director: None,
             next_event: Default::default(),
             revision: 0,
@@ -816,6 +824,7 @@ impl Live {
                 hours,
                 via,
             } => self.schedule(*kind, *base, *severity, *after, *hours, *via)?,
+            Command::Monitor { enabled, crossing } => self.radar.toggle(*enabled, crossing)?,
             Command::Exercise { base, after } => self.exercise(*base, *after)?,
             Command::Advance { minutes } => {
                 ensure((1..=10080).contains(minutes), "amount")?;

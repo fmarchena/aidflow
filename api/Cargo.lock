@@ -66,6 +66,7 @@ name = "aidflow"
 version = "0.1.0"
 dependencies = [
  "laravel-rust",
+ "ring",
  "serde",
  "serde_json",
  "time",

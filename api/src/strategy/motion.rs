@@ -2,6 +2,10 @@ use super::*;
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 pub(super) struct Motion {
+    #[serde(default)]
+    pub(super) env_out: u64,
+    #[serde(default)]
+    pub(super) env_return: u64,
     pub(super) legs: Vec<Leg>,
     pub(super) detour: bool,
     pub(super) reverse: bool,
@@ -159,6 +163,32 @@ impl Trip {
         self.back += seconds;
         self.delay += seconds;
         self.hold = self.hold.max(now) + seconds;
+    }
+    pub(super) fn stretch(&mut self, now: u64, extra: u64) {
+        self.split(now);
+        let end = if self.done { self.back } else { self.arrive };
+        if let Some(leg) = self
+            .motion
+            .legs
+            .iter_mut()
+            .find(|l| l.end == end && l.start >= now)
+        {
+            leg.end += extra;
+        } else {
+            return;
+        }
+        if self.done {
+            self.motion.env_return += extra;
+        } else {
+            for l in self.motion.legs.iter_mut().filter(|l| l.start >= end) {
+                l.start += extra;
+                l.end += extra
+            }
+            self.arrive += extra;
+            self.motion.env_out += extra;
+        }
+        self.delay += extra;
+        self.back += extra;
     }
     pub(super) fn bypass(&mut self, now: u64, extra: u32, seconds: u64, inbound: bool) {
         self.split(now);
@@ -321,6 +351,7 @@ impl Live {
         ensure(t.motion.fuel <= asset.fuel, "fuel")?;
         ensure(asset.can_drive(km), "maintenance")?;
         self.check_hazards(t)?;
+        self.calibrate(t);
         let duration = t.back - t.start;
         let duty = duration.div_ceil(if asset.relief.is_some() { 2 } else { 1 });
         self.person(t.order.driver, v.kind.skill(), v.base, id, duty)?;

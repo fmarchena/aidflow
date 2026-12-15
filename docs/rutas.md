@@ -1,6 +1,6 @@
 # Recorridos terrestres de AidFlow
 
-El simulador incluye carreteras de [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Las posiciones de vehículos se calculan dentro del ejercicio. No se reciben datos GPS ni avisos de tráfico. Una vía dibujada puede estar cerrada, restringida, afectada por una emergencia o resultar inadecuada para el vehículo elegido. Usa la aplicación exclusivamente para simular decisiones.
+El simulador incluye carreteras de [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Las posiciones de vehículos se calculan dentro del ejercicio. El ejercicio admite [señales externas](../feeds/README.md). Las [posiciones GPS](gps.md) se gestionan exclusivamente en operaciones de campo privadas. Una vía dibujada puede estar cerrada, restringida, afectada por una emergencia o resultar inadecuada para el vehículo elegido. Usa la aplicación exclusivamente para simular decisiones.
 
 ## Cobertura incluida
 

@@ -1,8 +1,14 @@
 # AidFlow
 
-A bilingual training simulator for community relief coordinators. Build a fictional response, allocate limited supplies and compare coverage across communities. Test how a route closure, a smaller fleet or a different priority rule affects the first delivery.
+A bilingual training simulator and private operations workspace for community relief coordinators. Build a fictional response, allocate limited supplies and compare coverage across communities. Test how a route closure, a smaller fleet or a different priority rule affects the first delivery.
 
 [Amplify Your Ideas](https://builder.aws.com/build/hackathons/f6996585-e410-3e91-911c-cffaf779e7ae/amplify-your-ideas) · **#social-good** · [MIT](LICENSE)
+
+## Field operations and external conditions
+
+Open **Field** or visit `#campo` to sign in. A coordinator can start an empty, persistent operation, assign a team, register supply hubs and delivery sites, and track each shipment through reservation, departure, arrival and acceptance. The nine roles are enforced by the API. See [first login and accounts](docs/usuarios.md), [field operations](docs/campo.md) and [consented GPS sharing](docs/gps.md). The public exercise runs without an account. Its invitation links grant no access to the field workspace.
+
+In **Strategy**, expand the external conditions panel and select **Link to exercise**. Fresh observations can change travel times and trigger nearby scenarios. The separate [collector](feeds/README.md) uses public city coordinates. Provider status, location coverage and age are shown in the application. Real operations use these observations for context. Field crews confirm each movement themselves.
 
 ## Real-time strategy
 
@@ -31,7 +37,7 @@ Choose **River flooding** in the scenario selector to use the simplified exercis
 3. Review and dispatch. Actual coverage stays at 30% until the deliveries are confirmed. Confirm each receipt and watch the map update.
 4. Add a donation, increase a request or change the resource. Inspect the activity log and export the CSV. Choosing another scenario creates a new session.
 
-The regional map uses real place names. All quantities, routes, service conditions and events are exercises. This application does not collect money, schedule real shipments or make emergency decisions. Use it for discussion and training only.
+The simulation uses real place names and can import external observations. Its resources, outcomes and movements are exercises. Verify alerts, roads and availability with the responsible authorities before making any field decision.
 
 ## Design a simulation
 
@@ -66,7 +72,7 @@ cargo run --locked -- migrate
 cargo run --locked
 ```
 
-In another terminal from the repository root, point the web client at the local API. When omitted, the client connects to the public simulation API. If changing to a different origin, also update the connect-src directive in web/index.html.
+In another terminal from the repository root, point the web client at the local API. When omitted, the client connects to the hosted API. If changing to a different origin, also update the connect-src directive in web/index.html.
 
 ```sh
 cd web
@@ -97,7 +103,7 @@ The Node tests run against the local server. Set API to the full API prefix to t
 - Vue, TypeScript and Vite build a static site. The SVG map uses simplified [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) data, with 623 selectable places in 24 countries and territories. The classic map and estimates outside the strategy road network use illustrative paths. Font and icon notices are included in web/public.
 - Laravel Rust 0.3.0 serves JSON and computes the allocations. The default policy assigns each whole unit to the eligible community with the lowest fraction of demand covered. Urgency, per-capita and equal-turn policies are also available. The server compares ratios by integer cross multiplication. Ties follow catalog order. Each physical dispatch carries one resource and occupies the fleet until receipt. Human support can run independently of freight and other specialties.
 - PostgreSQL holds one bounded snapshot plus event history per operation. A conditional update on the revision prevents double commitment. An identical event UUID and payload may be replayed. Conflicting requests return HTTP 409.
-- Each browser gets a temporary bearer capability. Only a hash is stored in PostgreSQL. No accounts or personal data are needed. Access expires after 24 hours and expired rows are pruned on creation of the next simulation. Strategy has its own revision and a limit of 500 commands. The classic limit is 150 changes per session and 10,000 units per resource in stock or per site in demand. Browser tabs use BroadcastChannel plus a 15-second foreground refresh. Anyone with access to that browser profile shares its simulation.
+- For the simulator each browser gets a temporary bearer capability. Only a hash is stored in PostgreSQL. No accounts or personal data are needed. Access expires after 24 hours and expired rows are pruned on creation of the next simulation. Strategy has its own revision and a limit of 500 commands. The classic limit is 150 changes per session and 10,000 units per resource in stock or per site in demand. Browser tabs use BroadcastChannel plus a 15-second foreground refresh. Anyone with access to that browser profile shares its simulation.
 - Two API pods share a single PostgreSQL instance on a local persistent volume. A single physical host failure can take the demo offline. An etcd snapshot does not back up the database volume. Real humanitarian use would need verified organizations, independent backups, access controls, audit retention, privacy review and field validation.
 
 ## Deployment

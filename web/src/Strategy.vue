@@ -25,6 +25,7 @@ import {
   FlaskConical,
   ClipboardList,
 } from "lucide-vue-next";
+import Signals from "./Signals.vue";
 import CommandCenter from "./CommandCenter.vue";
 import Cooperation from "./Cooperation.vue";
 import { viaPath } from "./motion";
@@ -608,6 +609,7 @@ watch(message, (v) => {
           </div>
         </div>
       </div>
+      <Signals :s="s" :busy="locked" :send="send" :t="t" />
       <CommandCenter
         v-if="s.care"
         :key="room?.expires"
@@ -904,6 +906,18 @@ watch(message, (v) => {
                   >{{ t("Ida y vuelta", "Round trip") }}
                   {{ estimate.km + estimate.return_km }} km ·
                   {{ estimate.motion?.fuel }} L ·
+                  <b
+                    v-if="
+                      estimate.motion?.env_out || estimate.motion?.env_return
+                    "
+                    >{{ t("Entorno", "Conditions") }} +{{
+                      duration(
+                        (estimate.motion.env_out ?? 0) +
+                          (estimate.motion.env_return ?? 0),
+                      )
+                    }}
+                    ·
+                  </b>
                   <b v-if="estimate.queue"
                     >{{ t("Cola", "Queue") }} {{ duration(estimate.queue) }} ·
                   </b>
@@ -1138,6 +1152,14 @@ watch(message, (v) => {
                     <b v-if="j.motion.detour || j.motion.reverse"
                       >{{ t("Desvío OSM", "OSM detour") }} · </b
                     >{{ j.motion.fuel }} L
+                    <span v-if="j.motion.env_out || j.motion.env_return">
+                      · {{ t("Entorno · ida", "Conditions · outbound") }} +{{
+                        duration(j.motion.env_out ?? 0)
+                      }}
+                      · {{ t("vuelta", "return") }} +{{
+                        duration(j.motion.env_return ?? 0)
+                      }}</span
+                    >
                     <span v-if="j.motion.rest">
                       · {{ t("Pausas", "Breaks") }}
                       {{ duration(j.motion.rest) }}</span

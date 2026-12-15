@@ -258,14 +258,24 @@ async fn board(request: &Request) -> laravel::Result<Access> {
         None
     };
     data.live.tick(now());
-    Ok(Access {
+    let mut access = Access {
         data,
         member,
         address: row.try_get("address")?,
         version: row.try_get("revision")?,
         expires: row.try_get("deadline")?,
         create_for: if json.is_empty() { owner } else { None },
-    })
+    };
+    // Opt-in only. Persist imported observations independently from command revisions.
+    let current = crate::signals::now();
+    let radar = &access.data.live.radar;
+    if radar.enabled && current.saturating_sub(radar.checked) >= 120 {
+        let readings = crate::signals::readings(true).await?;
+        access.data.live.refresh(&readings, current);
+        access.save().await?;
+        access.version += 1;
+    }
+    Ok(access)
 }
 
 async fn session(request: Request) -> laravel::Result<Json<Session>> {
@@ -376,6 +386,10 @@ async fn change(request: Request) -> laravel::Result<Json<ResultView>> {
             session: access.session(),
             problem: Some(reason),
         }));
+    }
+    if matches!(event.action, Command::Monitor { enabled: true, .. }) {
+        let readings = crate::signals::readings(true).await?;
+        access.data.live.refresh(&readings, crate::signals::now());
     }
     if let Command::Receipt { trip, .. } = &event.action {
         access.data.room.receipts.push(Stamp {

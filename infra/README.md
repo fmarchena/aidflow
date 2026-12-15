@@ -1,4 +1,4 @@
-# Deploying the simulation API
+# Deploying the AidFlow API
 
 These manifests assume a K3s cluster with Traefik, host-based TLS already configured, local-path storage, CoreDNS and network policy support. The example routes only /api/aidflow. Configure rate limiting for the actual trusted proxy. CF-Connecting-IP is appropriate when the tunnel is the only ingress path.
 
@@ -7,4 +7,12 @@ These manifests assume a K3s cluster with Traefik, host-based TLS already config
 3. Build the Dockerfile from the api directory for linux/amd64. Use a unique immutable tag and distribute to all nodes or use a private registry. The lab uses the same locked code cross-compiled with cargo zigbuild for x86_64-unknown-linux-gnu.2.31. The release stage is built with the resulting binary and imported on each node.
 4. Render AIDFLOW_IMAGE and AIDFLOW_ORIGIN in migrate.yaml and set RELEASE_ID to a unique DNS-safe release identifier. Apply the Job and wait for completion. It runs migrations once with a database readiness check.
 5. Render AIDFLOW_IMAGE and INGRESS_HOST in api.yaml. The latter must match the host header the reverse proxy sends to the ingress and the TLS name already served there. The public URL may differ. Apply and wait for deployment/api to become available. Verify the ready endpoint and run the integration test against the public prefix.
-6. To roll back the API use the previous image or kubectl rollout undo deployment/api -n aidflow after checking schema compatibility. Keep the database and PVC in place. This simulation uses a single local storage volume and disposable data.
+6. To roll back the API use the previous image or kubectl rollout undo deployment/api -n aidflow after checking schema compatibility. Keep the database and PVC in place. Field operations persist in this database. Protect the PVC and verify encrypted backups and restores separately before relying on it for field work.
+
+## Field access and collector
+
+Provision the first account using the [local bootstrap procedure](../docs/usuarios.md). Keep its private files outside the checkout. The API accepts a feed only with the separate `aidflow-intake` secret, key `token`. Generate at least 32 random bytes and create this secret in namespace `aidflow` before rolling out the API. Never put its value into the web bundle. Treat the cluster network as trusted or use service-to-service TLS.
+
+Create the `aidflow-feeds` ConfigMap in this namespace from `feeds/collector.py` and `api/src/places.json`. Substitute the same canonical `INGRESS_HOST` in `feeds.yaml` used by the API and apply it. Test the import with a one-off Job from the CronJob. A separate one-time Job with `AIDFLOW_PRIME=1` populates the regional catalog. Avoid repeating it and check provider quotas first. Verify updates at `GET /api/aidflow/signals` and check the status of each provider separately. See [provider documentation](../feeds/README.md).
+
+The optional `aidflow-traffic` secret is read at the next scheduled run. Use key `token` with a licensed TomTom API key from your secrets manager. The optional key `places` selects up to four comma-separated public catalog IDs for a local deployment. When the token is absent the collector reports `unconfigured` and makes no TomTom requests. Restrict access to both secrets and to pods, exec and Job creation in this namespace.

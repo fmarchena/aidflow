@@ -140,6 +140,7 @@ watch([guest, () => room.value?.role], () => {
 function describe(action: Command) {
   const t = props.t;
   const title: Record<string, string> = {
+    monitor: t("Monitoreo regional", "Regional monitoring"),
     bay: t("Andenes", "Loading bays"),
     inspect: t("Inspección del lote", "Batch inspection"),
     director: t("Simulacro automático", "Automated exercise"),

@@ -1,8 +1,12 @@
 mod availability;
 mod logistics;
 use availability::Availability;
+mod auth;
+mod field;
+mod gps;
 mod operation;
 mod scenario;
+mod signals;
 mod strategy;
 use scenario::{Capacity, Policy, Scenario};
 
@@ -27,6 +31,10 @@ fn main() -> ExitCode {
 
 fn routes_api(route: &mut Router) {
     strategy::register(route);
+    field::register(route);
+    signals::register(route);
+    auth::register(route);
+    gps::register(route);
     route.get("/aidflow/ready", ready);
     route.post("/aidflow/operations", create);
     route.get("/aidflow/operation", show);

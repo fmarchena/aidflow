@@ -1,0 +1,79 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: intake, namespace: aidflow}
+spec:
+  podSelector: {matchLabels: {app: aidflow}}
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: aidflow-feeds}}}]
+      ports: [{port: 8080, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: feeds, namespace: aidflow}
+spec:
+  podSelector: {matchLabels: {app: aidflow-feeds}}
+  policyTypes: [Egress, Ingress]
+  ingress: []
+  egress:
+    - to: [{podSelector: {matchLabels: {app: aidflow}}}]
+      ports: [{port: 8080, protocol: TCP}, {port: 80, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8, 100.64.0.0/10]
+      ports: [{port: 443, protocol: TCP}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: signals, namespace: aidflow}
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 90
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 330
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 1800
+      template:
+        metadata: {labels: {app: aidflow-feeds}}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          volumes:
+            - name: files
+              configMap: {name: aidflow-feeds}
+          containers:
+            - name: collector
+              image: docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+              imagePullPolicy: IfNotPresent
+              workingDir: /app
+              command: ["python3","-B","-u","/app/collector.py"]
+              env:
+                - {name: AIDFLOW_IMPORT_HOST, value: "INGRESS_HOST"}
+                - name: AIDFLOW_COLLECTOR_TOKEN
+                  valueFrom: {secretKeyRef: {name: aidflow-intake, key: token}}
+                - name: AIDFLOW_TRAFFIC_PLACES
+                  valueFrom: {secretKeyRef: {name: aidflow-traffic, key: places, optional: true}}
+                - name: TOMTOM_API_KEY
+                  valueFrom: {secretKeyRef: {name: aidflow-traffic, key: token, optional: true}}
+              volumeMounts:
+                - {name: files, mountPath: /app, readOnly: true}
+              resources:
+                requests: {cpu: 20m, memory: 32Mi}
+                limits: {cpu: 300m, memory: 96Mi}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}

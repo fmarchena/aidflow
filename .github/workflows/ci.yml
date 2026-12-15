@@ -24,6 +24,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - name: Test regional feeds with synthetic data
+        run: python3 -B -m unittest discover -s feeds
       - name: Build web
         working-directory: web
         run: npm ci && npm run build
@@ -35,18 +37,45 @@ jobs:
           DB_CONNECTION: postgres
           DATABASE_URL: postgres://postgres@127.0.0.1:55432/aidflow
           CACHE_STORE: memory
+          API: http://127.0.0.1:8000/api/aidflow
+          QA_DB_CONTAINER: ${{ job.services.postgres.id }}
+          AUTH_QA_USER: qaadmin
+          AUTH_QA_SUITE: field,gps
         run: |
+          set -euo pipefail
+          umask 077
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           export RUSTUP_TOOLCHAIN=1.100.1
           export APP_KEY="base64:$(openssl rand -base64 32)"
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-          cargo run --locked -- migrate
-          cargo run --locked &
+          cargo build --locked
+          bin="${CARGO_TARGET_DIR:-target}/debug/aidflow"
+          "$bin" migrate
+          "$bin" serve --host 127.0.0.1 --port 8000 &
           server=$!
-          trap 'kill "$server" || true' EXIT
-          curl --retry 12 --retry-delay 1 --retry-connrefused --fail http://127.0.0.1:8000/api/aidflow/ready
-          API=http://127.0.0.1:8000/api/aidflow node tests/flow.mjs
-          API=http://127.0.0.1:8000/api/aidflow node tests/dynamic.mjs
-          API=http://127.0.0.1:8000/api/aidflow node tests/cooperation.mjs
+          trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
+          curl --retry 12 --retry-delay 1 --retry-connrefused --fail "$API/ready"
+          node tests/flow.mjs
+          node tests/dynamic.mjs
+          node tests/cooperation.mjs
+          # Only the per-job PostgreSQL service receives the verifier.
+          # The temporary file is private and closes on success or test failure.
+          python3 -B - <<'PY'
+          import hashlib, os, secrets, subprocess, tempfile
+
+          with tempfile.NamedTemporaryFile(mode="w", dir=os.environ["RUNNER_TEMP"]) as initial:
+              password = secrets.token_urlsafe(24)
+              initial.write(password)
+              initial.flush()
+              salt = secrets.token_bytes(16)
+              digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600000)
+              sql = f"""INSERT INTO aidflow_users(username,role,salt,verifier)
+                VALUES ('qaadmin','admin',decode('{salt.hex()}','hex'),decode('{digest.hex()}','hex'));"""
+              subprocess.run(["docker", "exec", "-i", os.environ["QA_DB_CONTAINER"],
+                              "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "aidflow"],
+                             input=sql.encode(), check=True, capture_output=True)
+              subprocess.run(["node", "tests/auth.mjs"], check=True,
+                             env={**os.environ, "AUTH_QA_FILE": initial.name})
+          PY
