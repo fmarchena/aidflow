@@ -116,6 +116,8 @@ export type Mission = {
   qty: number;
 };
 export type Trip = {
+  clearance?: number;
+  border_cost?: number;
   queue?: number;
   receipt?: number | null;
   motion: Motion;
@@ -135,7 +137,53 @@ export type Trip = {
   done: boolean;
   lost: number;
 };
+export type EntryChecks = {
+  accepted: boolean;
+  manifest: boolean;
+  entry: boolean;
+  health: boolean;
+  minutes: number;
+  fee: number;
+};
+export type AidAction =
+  | {
+      type: "open";
+      place: number;
+      item: number;
+      qty: number;
+      kits: number;
+      aid: number;
+      extra: number;
+      after: number;
+      hours: number;
+    }
+  | { type: "clearance"; checks: EntryChecks }
+  | { type: "offer"; base: number; lot: Lot; after: number; unit_cents: number }
+  | {
+      type: "receive";
+      id: number;
+      qty: number;
+      inspected: boolean;
+      cold: boolean;
+    };
 export type Live = {
+  corridor?: {
+    site: number;
+    item: number;
+    update_at: number;
+    updated: boolean;
+    extra: number;
+    deadline: number;
+    result: [number, number, number, number] | null;
+    checks: EntryChecks;
+    offers: {
+      base: number;
+      lot: Lot;
+      ready: number;
+      unit_cents: number;
+      received: number | null;
+    }[];
+  } | null;
   radar?: {
     enabled: boolean;
     crossing: string | null;
@@ -182,6 +230,8 @@ export type Live = {
 export type Editor =
   "add_base" | "donate" | "join" | "fleet" | "access" | "need";
 export type Command =
+  | { type: "international"; action: AidAction }
+  | { type: "set_need"; base: number; item: number; qty: number; aid: number }
   | { type: "monitor"; enabled: boolean; crossing: string | null }
   | { type: "bay"; base: number; minutes: number; slots: number }
   | {

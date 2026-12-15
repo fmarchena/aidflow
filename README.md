@@ -6,6 +6,8 @@ A bilingual training simulator and private operations workspace for community re
 
 ## Field operations and external conditions
 
+In **Field → Network**, select a destination to inspect and edit requests. **Donations** tracks an offer through review, inspection and a single stock credit. Managers can require supervised intake, an independent reviewer, expiry margins, domestic sources or a cap based on outstanding network demand. See the [donation workflow](docs/donaciones.md) and [country-specific references](docs/marco-donaciones.md).
+
 An administrator approves new accounts manually. Users set a private password at first sign-in and can enroll a TOTP authenticator under **Security**. Keep recovery codes separate from the phone. See [accounts](docs/usuarios.md) and [encrypted backups](infra/README.md#encrypted-recovery).
 
 In **Field → Network → Road reports**, submit a delay or closure with a short lifetime. A different authorized reviewer must verify it before a city-level summary can reach a linked exercise. Independent earthquake catalogs are grouped to avoid duplicate effects. [Coverage and caveats](feeds/README.md) explain the limits of each source.
@@ -15,6 +17,8 @@ Open **Field** or visit `#campo` to sign in. A coordinator can start an empty, p
 In **Strategy**, expand the external conditions panel and select **Link to exercise**. Fresh observations can change travel times and trigger nearby scenarios. The separate [collector](feeds/README.md) uses public city coordinates. Provider status, location coverage and age are shown in the application. Real operations use these observations for context. Field crews confirm each movement themselves.
 
 ## Real-time strategy
+
+Choose **Panama → Costa Rica** to [practice a request for international assistance](docs/costa-rica.md). Select a community on the map to adjust demand or prepare a delivery. Compare sponsored purchases with in-kind pledges, run a flight through simulated clearance and review coverage at the deadline. The model uses fictional quantities and delays. It issues no payments, permits or real-world dispatches.
 
 Open **Strategy** to manage three supply hubs and three communities in the Panama exercise. Transfer 50 L from Panama City to Santiago. Use the second truck to deliver 90 L from Santiago to Chitré. Register a volunteer with a car and another 10 L, then complete the delivery. A closed road to La Palma gives you a choice of air or water transport. First aid requests require an assigned responder. Only use fictional data.
 

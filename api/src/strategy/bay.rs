@@ -61,8 +61,9 @@ impl Live {
         let mut ends = self
             .trips
             .iter()
-            .filter(|j| j.order.from == base && j.depart > self.elapsed)
-            .map(|j| j.depart)
+            .filter(|j| j.order.from == base)
+            .map(|j| j.depart.saturating_sub(j.clearance))
+            .filter(|&end| end > self.elapsed)
             .collect::<Vec<_>>();
         ends.sort_unstable_by(|a, b| b.cmp(a));
         let start = ends

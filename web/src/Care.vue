@@ -26,6 +26,7 @@ const props = defineProps<{
   busy: boolean;
   send: (cmd: Command) => Promise<boolean>;
   time: number;
+  initialSite?: number;
 }>();
 const { t } = props;
 const indexed = computed(() =>
@@ -37,9 +38,16 @@ const hubs = computed(() => indexed.value.filter((v) => v.b.kind === "hub"));
 const sites = computed(() => indexed.value.filter((v) => v.b.kind === "site"));
 const base = ref(hubs.value[0]?.id ?? -1);
 const site = ref(
-  sites.value.find((v) => v.c.patients || v.c.displaced)?.id ??
+  sites.value.find((v) => v.id === props.initialSite)?.id ??
+    sites.value.find((v) => v.c.patients || v.c.displaced)?.id ??
     sites.value[0]?.id ??
     -1,
+);
+watch(
+  () => props.initialSite,
+  (id) => {
+    if (id != null && sites.value.some((v) => v.id === id)) site.value = id;
+  },
 );
 watch(hubs, (rows) => {
   if (!rows.some((x) => x.id === base.value)) base.value = rows[0]?.id ?? -1;

@@ -6,6 +6,7 @@ mod events;
 mod http;
 mod motion;
 mod radar;
+mod relief;
 use crate::{
     availability::Day,
     logistics::{distance, known},
@@ -189,6 +190,10 @@ struct Mission {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct Trip {
     #[serde(default)]
+    clearance: u64,
+    #[serde(default)]
+    border_cost: u64,
+    #[serde(default)]
     queue: u64,
     order: Mission,
     km: u32,
@@ -213,6 +218,15 @@ struct Trip {
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    International {
+        action: relief::Action,
+    },
+    SetNeed {
+        base: usize,
+        item: usize,
+        qty: u32,
+        aid: u32,
+    },
     Monitor {
         enabled: bool,
         crossing: Option<String>,
@@ -316,6 +330,8 @@ enum Command {
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Live {
+    #[serde(default)]
+    corridor: Option<relief::Corridor>,
     #[serde(default)]
     radar: radar::Radar,
     #[serde(default)]
@@ -462,6 +478,7 @@ impl Live {
             }
         }
         let mut live = Self {
+            corridor: None,
             care: Default::default(),
             machines: Default::default(),
             duty: Default::default(),
@@ -685,11 +702,13 @@ impl Live {
         if b.kind == Node::Hub {
             self.care_check(m.to, m.item, m.qty)?;
         }
-        let cost = u64::from(km + return_km) * u64::from(vehicle.cents);
+        let (clearance, border_cost) = self.entry_requirements(m)?;
+        let cost = u64::from(km + return_km) * u64::from(vehicle.cents) + border_cost;
         ensure(cost <= self.budget - self.spent, "budget")?;
         let travel =
             |distance: u32| (u64::from(distance) * 3600).div_ceil(u64::from(vehicle.speed));
-        let (depart, queue) = self.loading(m.from);
+        let (loaded, queue) = self.loading(m.from);
+        let depart = loaded + clearance;
         let arrive = depart + travel(km);
         let back = arrive + if m.medic.is_some() { 1800 } else { 600 } + travel(return_km);
         self.person(
@@ -760,6 +779,8 @@ impl Live {
         }
         ensure(left == 0, "stock")?;
         Ok(Trip {
+            clearance,
+            border_cost,
             queue,
             order: m.clone(),
             km,
@@ -816,6 +837,13 @@ impl Live {
     fn apply(&mut self, action: &Command) -> Check<()> {
         self.prepare();
         match action {
+            Command::International { action } => self.international(action)?,
+            Command::SetNeed {
+                base,
+                item,
+                qty,
+                aid,
+            } => self.set_need(*base, *item, *qty, *aid)?,
             Command::Hazard {
                 kind,
                 base,

@@ -18,6 +18,7 @@ import {
   UsersRound,
   History,
   Archive,
+  HandHeart,
   RefreshCw,
   Plus,
   LockKeyhole,
@@ -26,11 +27,14 @@ import { vehicleIcon } from "./fleetIcons";
 import { useAuth, roleName } from "./auth";
 import { ApiError } from "./api";
 import type { T } from "./scenario";
+import { demandIndex } from "./field";
 import type { Detail, Operation } from "./field";
 const Tracking = view(() => import("./Tracking.vue"));
 const RoadReports = view(() => import("./RoadReports.vue"));
 import Signals from "./Signals.vue";
 const Shipments = view(() => import("./Shipments.vue"));
+const Donations = view(() => import("./Donations.vue"));
+const PointDemand = view(() => import("./PointDemand.vue"));
 const Supplies = view(() => import("./Supplies.vue"));
 const LiveMap = view(() => import("./LiveMap.vue"));
 import CityPicker from "./CityPicker.vue";
@@ -72,6 +76,12 @@ const tabs = computed(() =>
       hide: driver.value,
     },
     {
+      id: "donations",
+      name: t("Donaciones", "Donations"),
+      icon: HandHeart,
+      hide: driver.value,
+    },
+    {
       id: "fleet",
       name: t("Equipo y flota", "Team & fleet"),
       icon: UsersRound,
@@ -94,10 +104,48 @@ const tabs = computed(() =>
     },
   ].filter((x) => !x.hide),
 );
+const demands = computed(() =>
+  board.value ? demandIndex(board.value) : undefined,
+);
+const productNames = computed(
+  () => new Map(board.value?.items.map((i) => [i.id, i]) ?? []),
+);
+function summary(site: string) {
+  if (driver.value) return;
+  const rows = [...(demands.value?.get(site)?.values() ?? [])].filter(
+    ({ need }) => need.qty > 0,
+  );
+  return {
+    open: rows.filter((r) => r.open > 0).length,
+    incoming: rows.filter((r) => r.incoming > 0 && r.open === 0).length,
+    covered: rows.filter((r) => r.need.served >= r.need.qty).length,
+    urgent: rows.some((r) => r.need.urgent && r.need.served < r.need.qty),
+    label: rows
+      .filter((r) => r.need.qty > r.need.served)
+      .map(({ need, open, incoming }) => {
+        const i = productNames.value.get(need.item);
+        return [
+          i?.name,
+          open,
+          i?.unit,
+          t("sin asignar", "unassigned"),
+          incoming,
+          t("en camino", "allocated"),
+        ].join(" ");
+      })
+      .join(". "),
+  };
+}
+const showDemand = ref(false);
+function inspectPoint(i: number) {
+  selected.value = i;
+  showDemand.value = !driver.value && !board.value?.nodes[i]?.hub;
+}
 const bases = computed(
   () =>
     board.value?.nodes.map((n) => ({
       name: n.name,
+      demand: n.hub ? undefined : summary(n.id),
       place: n.place,
       kind: n.hub ? ("hub" as const) : ("site" as const),
     })) ?? [],
@@ -123,6 +171,11 @@ const verbs = computed<Record<string, string>>(() => ({
   point: t("Punto registrado", "New location"),
   vehicle: t("Vehículo registrado", "Vehicle"),
   product: t("Nuevo insumo", "Product"),
+  offer: t("Oferta recibida", "Offer submitted"),
+  policy: t("Política de donaciones", "Donation policy"),
+  approve: t("Donación aprobada", "Donation approved"),
+  intake: t("Ingreso de donación", "Donation received"),
+  reject: t("Donación rechazada", "Donation declined"),
   stock: t("Entrada de lote", "Stock intake"),
   need: t("Necesidad", "Need"),
   dispatch: t("Reserva", "Reservation"),
@@ -162,6 +215,7 @@ function accept(d: Detail) {
   if (d.id !== detail.value?.id) {
     page.value = driver.value ? "trips" : "points";
     selected.value = 0;
+    showDemand.value = false;
     place.value = originPA;
     pointName.value = "";
     teamId.value = "";
@@ -270,6 +324,7 @@ async function point() {
   ) {
     pointName.value = "";
     selected.value = bases.value.length - 1;
+    showDemand.value = false;
   }
 }
 async function vehicle() {
@@ -288,6 +343,17 @@ async function vehicle() {
     vehicleName.value = "";
 }
 function archive() {
+  if (
+    board.value?.donations.some((d) =>
+      ["offered", "approved"].includes(d.status),
+    )
+  ) {
+    message.value = t(
+      "Resuelve las donaciones abiertas antes de archivar.",
+      "Resolve open donations before archiving.",
+    );
+    return;
+  }
   if (
     window.confirm(
       t(
@@ -506,27 +572,57 @@ onUnmounted(() => {
                 :selected="selected"
                 :routes="[]"
                 :focus="-1"
-                @select="selected = $event"
+                @select="inspectPoint"
               />
-              <button
-                v-for="(n, i) of board.nodes"
-                :key="n.id"
-                class="entry7"
-                :aria-pressed="selected === i"
-                @click="selected = i"
-              >
-                <component
-                  :is="n.hub ? Warehouse : House"
-                  class="entry-symbol"
-                />
-                <span
-                  ><b>{{ n.name }}</b
-                  ><small
-                    >{{ cities[n.place].name }} ·
-                    {{ countries[cities[n.place].country] }}</small
-                  ></span
-                >{{ n.hub ? t("Centro", "Hub") : t("Destino", "Destination") }}
-              </button>
+              <PointDemand
+                v-if="
+                  showDemand &&
+                  !driver &&
+                  board.nodes[selected] &&
+                  !board.nodes[selected].hub
+                "
+                :key="board.nodes[selected].id"
+                :point="board.nodes[selected]"
+                :detail="detail"
+                :t="t"
+                :busy="busy"
+                :change="change"
+                @close="showDemand = false"
+              />
+              <div class="point-list">
+                <button
+                  v-for="(n, i) of board.nodes"
+                  :data-point="n.hub ? 'hub' : 'site'"
+                  :key="n.id"
+                  class="entry7"
+                  :aria-pressed="selected === i"
+                  @click="inspectPoint(i)"
+                >
+                  <component
+                    :is="n.hub ? Warehouse : House"
+                    class="entry-symbol"
+                  />
+                  <span
+                    ><b>{{ n.name }}</b
+                    ><small
+                      >{{ cities[n.place].name }} ·
+                      {{ countries[cities[n.place].country] }}</small
+                    ></span
+                  ><strong
+                    v-if="!n.hub && !driver && bases[i]?.demand?.open"
+                    :class="{ critical: bases[i].demand?.urgent }"
+                    >{{
+                      bases[i].demand?.urgent
+                        ? t("Urgente · ", "Urgent · ")
+                        : ""
+                    }}{{ bases[i].demand?.open }}
+                    {{ t("por asignar", "unassigned") }}</strong
+                  >
+                  <b v-else>{{
+                    n.hub ? t("Centro", "Hub") : t("Destino", "Destination")
+                  }}</b>
+                </button>
+              </div>
             </template>
           </article>
           <form class="panel block" v-if="managesOpen" @submit.prevent="point">
@@ -561,7 +657,15 @@ onUnmounted(() => {
           </form>
         </div>
       </template>
+      <Donations
+        v-if="page === 'donations' && !driver"
+        :detail="detail"
+        :t="t"
+        :change="change"
+        :busy="busy"
+      />
       <Supplies
+        @donate="page = 'donations'"
         v-if="page === 'store'"
         :t="t"
         :detail="detail"
@@ -854,6 +958,20 @@ onUnmounted(() => {
   color: white;
   margin: 5px 0;
 }
+.field .point-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 370px;
+  overflow: auto;
+}
+.field .point-list strong {
+  max-width: 42%;
+  text-align: right;
+  color: #8b5012;
+}
+.field .point-list .critical {
+  color: #a72c1c;
+}
 .field .field-columns {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
@@ -926,7 +1044,7 @@ onUnmounted(() => {
   .field .sectionlist button {
     padding: 8px 5px;
     font-size: 12px;
-    flex: 1 0 29%;
+    flex: 1 0 23%;
     flex-direction: column;
     gap: 4px;
   }

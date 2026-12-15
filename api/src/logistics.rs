@@ -6,6 +6,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 #[derive(Deserialize)]
 struct Place {
+    #[serde(default)]
+    country: String,
     lat: f64,
     lon: f64,
 }
@@ -20,17 +22,19 @@ fn place(id: u32) -> Option<&'static Place> {
 pub fn known(id: u32) -> bool {
     place(id).is_some()
 }
+pub fn in_panama(id: u32) -> bool {
+    place(id).is_some_and(|p| p.country == "PAN")
+}
 pub fn distance(from: u32, to: u32) -> f64 {
     let b = place(to).unwrap();
     range_km(from, b.lat, b.lon)
 }
 pub fn range_km(from: u32, lat: f64, lon: f64) -> f64 {
     let a = place(from).unwrap();
-    let b = Place { lat, lon };
-    let h = ((a.lat - b.lat).to_radians() / 2.).sin().powi(2)
+    let h = ((a.lat - lat).to_radians() / 2.).sin().powi(2)
         + a.lat.to_radians().cos()
-            * b.lat.to_radians().cos()
-            * ((a.lon - b.lon).to_radians() / 2.).sin().powi(2);
+            * lat.to_radians().cos()
+            * ((a.lon - lon).to_radians() / 2.).sin().powi(2);
     12742. * h.sqrt().min(1.).asin()
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

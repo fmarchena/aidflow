@@ -290,6 +290,7 @@ const pos = (p: { x: number; y: number }) => ({
               fill="none"
               :stroke="p.blocked ? '#a34538' : p.active ? '#2758a5' : '#086953'"
               :stroke-width="p.active ? 4.5 : 3"
+              :class="{ 'route-active': p.active && p.departed && !p.blocked }"
               :stroke-dasharray="
                 p.blocked ? '3 9' : p.active && p.departed ? '' : '9 6'
               "
@@ -325,7 +326,16 @@ const pos = (p: { x: number; y: number }) => ({
           class="point stop"
           :class="{ travel: p.active }"
           :style="{ ...pos(p), '--pin': p.color }"
-          :aria-label="p.name + ' · ' + p.city.name + ' · ' + p.coverage + '%'"
+          :aria-label="
+            t('Gestionar demanda', 'Manage demand') +
+            ' · ' +
+            p.name +
+            ' · ' +
+            p.city.name +
+            ' · ' +
+            p.coverage +
+            '%'
+          "
           :title="p.name + ' · ' + p.city.name + ' · ' + p.coverage + '%'"
           @click="emit('site', p.i)"
         >
@@ -390,6 +400,17 @@ const pos = (p: { x: number; y: number }) => ({
   </div>
 </template>
 <style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .route-active {
+    stroke-dasharray: 13 7;
+    animation: forward 1.3s linear infinite;
+  }
+}
+@keyframes forward {
+  to {
+    stroke-dashoffset: -40;
+  }
+}
 .geo {
   position: relative;
   min-height: 360px;

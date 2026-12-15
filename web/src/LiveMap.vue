@@ -7,6 +7,10 @@ import {
   Globe2,
   MapPinned,
   House,
+  Check,
+  Truck,
+  HeartPulse,
+  Plus,
   LocateFixed,
   ScanLine,
   Warehouse,
@@ -22,7 +26,50 @@ import { cities } from "./transport";
 import type { T } from "./scenario";
 import { roadPath, roadCredit, roadLicense } from "./paths";
 
-type Base = { place: number; name: string; kind: "hub" | "site" };
+import type { Demand } from "./mapDemand";
+type Base = {
+  place: number;
+  name: string;
+  kind: "hub" | "site";
+  demand?: Demand;
+};
+function status(d?: Demand) {
+  return !d
+    ? ""
+    : d.open
+      ? d.urgent
+        ? "priority"
+        : "open"
+      : d.incoming
+        ? "inbound"
+        : d.covered
+          ? "fulfilled"
+          : "idle";
+}
+function describe(base: Base) {
+  const { t } = props;
+  const { demand: d } = base;
+  const city = cities[base.place];
+  const parts = [base.name];
+  if (city.name !== base.name) parts.push(city.name);
+  if (!panama.value)
+    parts.push(atlas.countries[city.country as keyof typeof atlas.countries]);
+  if (d) {
+    if (d.open)
+      parts.push(
+        d.open +
+          " " +
+          (d.unit ?? t("tipos sin asignar", "unassigned categories")),
+      );
+    if (d.incoming) parts.push(d.incoming + " " + t("en ruta", "in transit"));
+    if (d.covered) parts.push(d.covered + " " + t("cubiertos", "filled"));
+    if (!(d.open + d.incoming + d.covered))
+      parts.push(t("Sin solicitudes", "No requests"));
+    if (d.label) parts.push(d.label);
+  }
+  return parts.join(" · ");
+}
+
 type Route = {
   id: number;
   from: number;
@@ -45,6 +92,7 @@ const props = defineProps<{
   focus: number;
   hazards?: Hazard[];
   time?: number;
+  running?: boolean;
 }>();
 const emit = defineEmits<{ select: [index: number]; focus: [id: number] }>();
 const clamp = (n: number, min: number, max: number) =>
@@ -293,6 +341,13 @@ const lines = computed(() =>
       };
     }),
 );
+function controls(): Rect[] {
+  return [
+    { x: width.value / 2, y: 26, w: width.value, h: compact.value ? 50 : 62 },
+    { x: 67, y: height.value - 29, w: 134, h: 58 },
+    { x: width.value - 60, y: height.value - 19, w: 120, h: 38 },
+  ];
+}
 function inFrame(p: Point, margin = 0) {
   return (
     p.x >= margin &&
@@ -332,12 +387,13 @@ function badge(raw: Point, placed: Rect[], size: number) {
 }
 const overview = computed(() => view.value === "regional" && zoom.value < 3);
 const markers = computed(() => {
-  if (overview.value) return [];
-  const placed: Rect[] = [];
-  const size = compact.value ? 27 : 34;
+  const placed = controls();
+  const size = compact.value ? 32 : 36;
+  const selectedRoute =
+    view.value === "route" ? focused.value?.route : undefined;
   const pins = props.bases.flatMap((base, i) => {
     if (!cities[base.place]) return [];
-    const selectedRoute = lines.value[0]?.route;
+
     if (
       view.value === "route" &&
       selectedRoute &&
@@ -347,7 +403,10 @@ const markers = computed(() => {
       return [];
     const raw = project(coords(base.place));
     if (!inFrame(raw)) return [];
-    const name = cities[base.place].name;
+    const city = cities[base.place];
+    const name =
+      city.name +
+      (!panama.value && codes.value.size > 1 ? " · " + city.country : "");
     return [{ base, i, raw, name, anchor: badge(raw, placed, size) }];
   });
   return pins;
@@ -395,13 +454,13 @@ function cycleWarning() {
   currentRisk.value = warnings.value[(i + 1) % warnings.value.length].id;
 }
 const risks = computed(() => {
-  const occupied = markers.value.map((m) => m.anchor);
+  const occupied = [...controls(), ...markers.value.map((m) => m.anchor)];
   return warnings.value.flatMap((r) => {
     const raw = project(r.center);
     if (!inFrame(raw)) return [];
     const anchor = overview.value
       ? { ...raw, w: 8, h: 8 }
-      : badge(raw, occupied, compact.value ? 23 : 28);
+      : badge(raw, occupied, compact.value ? 25 : 28);
     return [
       {
         ...r,
@@ -416,7 +475,7 @@ const risks = computed(() => {
   });
 });
 const labels = computed(() => {
-  const placed: Rect[] = [];
+  const placed = controls();
   for (const p of [...markers.value, ...risks.value, ...vehicles.value]) {
     placed.push(p.anchor);
     if (p.anchor.x !== p.raw.x || p.anchor.y !== p.raw.y)
@@ -469,7 +528,10 @@ const labels = computed(() => {
 });
 const vehicles = computed(() => {
   if (overview.value) return [];
-  const occupied = [...markers.value, ...risks.value].map((m) => m.anchor);
+  const occupied = [
+    ...controls(),
+    ...[...markers.value, ...risks.value].map((m) => m.anchor),
+  ];
   return lines.value
     .filter((l) => l.route.active && inFrame(l.raw))
     .reverse()
@@ -488,6 +550,10 @@ const leaders = computed(() =>
   ),
 );
 const hasRoad = computed(() => lines.value.some((line) => line.mapped));
+const demandKey = computed(() => props.bases.some((b) => b.demand));
+const unitPos = (p: Point) => ({
+  transform: "translate3d(" + p.x + "px," + p.y + "px,0) translate(-50%,-50%)",
+});
 const pos = (p: Point) => ({ left: p.x + "px", top: p.y + "px" });
 const water: { coord: Coord; es: string; en: string }[] = [
   { coord: [-81.45, 9.38], es: "Mar Caribe", en: "Caribbean Sea" },
@@ -499,6 +565,21 @@ const regionalLabels = ["MEX", "BRA", "ARG", "PER", "COL", "PAN", "CHL"].map(
     city: Object.values(cities).find((city) => city.country === code)!,
   }),
 );
+const countriesInView = computed(() => {
+  const occupied = [
+    ...controls(),
+    ...markers.value.map((m) => m.anchor),
+    ...labels.value.map((l) => l.label!),
+  ];
+  return regionalLabels.filter((c) => {
+    const p = project([c.city.lon, c.city.lat]),
+      w = c.name.length * 7 + 8;
+    const rect = { x: p.x + 8 + w / 2, y: p.y, w, h: 21 };
+    if (occupied.some((r) => overlaps(r, rect))) return false;
+    occupied.push(rect);
+    return p.x + 8 + w < width.value;
+  });
+});
 function offset(x: number, y: number) {
   const maxX = ((zoom.value - 1) * width.value) / 2,
     maxY = ((zoom.value - 1) * height.value) / 2;
@@ -755,7 +836,7 @@ function keyboard(event: KeyboardEvent) {
       </svg>
       <template v-if="overview">
         <span
-          v-for="p in regionalLabels"
+          v-for="p in countriesInView"
           :key="p.name"
           class="country-label"
           :style="pos(project([p.city.lon, p.city.lat]))"
@@ -768,13 +849,24 @@ function keyboard(event: KeyboardEvent) {
         :key="p.i"
         class="location"
         :style="pos(p.anchor)"
-        :class="p.base.kind"
+        :class="[p.base.kind, status(p.base.demand)]"
         :aria-pressed="selected === p.i"
-        :title="p.base.name + ' · ' + p.name"
-        :aria-label="p.base.name + ' · ' + p.name"
+        :title="describe(p.base)"
+        :aria-label="describe(p.base)"
         @click="emit('select', p.i)"
       >
-        <Warehouse v-if="p.base.kind === 'hub'" /><House v-else />
+        <Warehouse v-if="p.base.kind === 'hub'" /><House
+          v-else-if="!p.base.demand"
+        />
+        <b
+          v-else-if="p.base.demand.open"
+          :class="{ wide: p.base.demand.open >= 100 }"
+          :key="p.base.demand.open"
+          >{{ p.base.demand.open > 999 ? "999+" : p.base.demand.open }}</b
+        >
+        <Truck v-else-if="p.base.demand.incoming" />
+        <Check v-else-if="p.base.demand.covered" />
+        <Plus v-else />
       </button>
       <button
         type="button"
@@ -811,8 +903,8 @@ function keyboard(event: KeyboardEvent) {
         v-for="v in vehicles"
         :key="'v' + v.route.id"
         class="unit"
-        :class="{ moving: zoom === 1 }"
-        :style="{ ...pos(v.anchor), '--route-color': v.color }"
+        :class="{ moving: running && zoom === 1 && !following }"
+        :style="{ ...unitPos(v.anchor), '--route-color': v.color }"
         :aria-pressed="v.route.id === focus"
         :title="
           v.route.label + ' · ' + Math.round(v.route.progress * 100) + '%'
@@ -906,7 +998,30 @@ function keyboard(event: KeyboardEvent) {
     </div>
     <div class="map-key">
       <span><Warehouse />{{ t("Acopio", "Hub") }}</span>
-      <span><House />{{ t("Comunidad", "Community") }}</span>
+      <span v-if="!demandKey"><House />{{ t("Comunidad", "Community") }}</span>
+      <template v-else>
+        <span
+          ><b class="number-pin">#</b
+          >{{
+            bases.find((b) => b.demand?.unit)?.demand?.unit ??
+            t("Tipos sin asignar", "Unassigned categories")
+          }}</span
+        >
+        <span v-if="bases.some((b) => b.demand?.urgent)" class="urgent-key"
+          ><HeartPulse />{{ t("Atención pendiente", "Care needed") }}</span
+        >
+        <span v-if="bases.some((b) => b.demand?.incoming)" class="blue-key"
+          ><Truck />{{ t("En ruta", "In transit") }}</span
+        >
+        <span
+          v-if="bases.some((b) => status(b.demand) === 'fulfilled')"
+          class="green-key"
+          ><Check />{{ t("Cubierto", "Filled") }}</span
+        >
+        <span v-if="bases.some((b) => status(b.demand) === 'idle')"
+          ><Plus />{{ t("Sin solicitudes", "No requests") }}</span
+        >
+      </template>
       <span v-if="hasRoad"
         ><i />{{ t("Vía cartografiada", "Mapped road") }}</span
       >
@@ -1062,10 +1177,93 @@ function keyboard(event: KeyboardEvent) {
   z-index: 3;
   border-radius: 50%;
 }
-.unit.moving {
-  transition:
-    left 0.1s linear,
-    top 0.1s linear;
+.unit {
+  left: 0;
+  top: 0;
+}
+.location {
+  width: 36px;
+  height: 36px;
+}
+.location b {
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+}
+.location b.wide {
+  font-size: 11px;
+  letter-spacing: -0.5px;
+}
+.priority {
+  --symbol: #ae3431;
+}
+.inbound {
+  --symbol: #155e9a;
+}
+.fulfilled {
+  --symbol: #006b53;
+}
+.idle {
+  --symbol: #46656d;
+}
+.number-pin {
+  background: #a54f22;
+  color: white;
+  font-size: 11px;
+  height: 17px;
+  min-width: 17px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.map-key .urgent-key,
+.map-key .urgent-key svg {
+  color: #a42e2b;
+}
+.map-key .blue-key,
+.map-key .blue-key svg {
+  color: #155e9a;
+}
+.map-key .green-key,
+.map-key .green-key svg {
+  color: #006b53;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .unit.moving {
+    transition: transform 0.1s linear;
+  }
+  .location {
+    transition:
+      background-color 0.18s ease,
+      box-shadow 0.16s ease;
+  }
+  .location b,
+  .unit svg,
+  .traveled {
+    transition: opacity 0.18s ease-out;
+  }
+  .location b,
+  .unit svg {
+    transition:
+      opacity 0.18s ease-out,
+      transform 0.18s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  @starting-style {
+    .location b,
+    .unit svg {
+      opacity: 0;
+      transform: scale(0.94);
+    }
+    .traveled {
+      opacity: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .unit,
+  .location,
+  .live-tools button {
+    transition: none;
+  }
 }
 .location:is(:hover, [aria-pressed="true"]),
 .unit:is(:hover, [aria-pressed="true"]) {
@@ -1171,8 +1369,8 @@ function keyboard(event: KeyboardEvent) {
   }
   .location,
   .unit {
-    width: 27px;
-    height: 27px;
+    width: 32px;
+    height: 32px;
   }
   .unit {
     width: 29px;

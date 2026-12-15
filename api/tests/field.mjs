@@ -209,6 +209,138 @@ await act(receive, wh.token, 422);
 assert.equal(board.board.needs[0].served, 60);
 assert.equal(board.board.lots[0].qty, 35);
 assert.equal(board.board.deliveries[0].loss, 10);
+// 120 requested - 60 received - 35 in stock = 25 to source.
+const policy = {
+  type: "policy",
+  policy: {
+    tracked: true,
+    requested: true,
+    expiry: true,
+    min_days: 90,
+    local_only: false,
+    independent: true,
+  },
+};
+await act(policy, wh.token, 403);
+await act(policy);
+await act(stock, wh.token, 422);
+await act(
+  { type: "need", site: to, item, qty: 120, urgent: true },
+  dispatcher.token,
+);
+assert.equal(board.board.needs[0].urgent, true);
+const donor = {
+  hub: from,
+  item,
+  reference: "REF-1",
+  origin: "COL",
+  source: "organization",
+  code: "F1",
+  expires: "2099-01-01",
+  food: false,
+  qty: 30,
+};
+const offer = { type: "offer", offer: donor };
+await act(offer, watch.token, 403);
+for (const bad of [
+  { origin: "XXX" },
+  { expires: null },
+  { expires: "2000-03-12" },
+  { hub: to },
+  { code: "A" },
+  { person: "Private" },
+]) {
+  await act({ ...offer, offer: { ...donor, ...bad } }, wh.token, 422);
+}
+await act(offer, wh.token);
+const pledge = board.board.donations.at(-1);
+const approve = {
+  type: "approve",
+  review: { id: pledge.id, qty: 25, clearance: "EXP-12" },
+};
+await act(offer, wh.token, 422);
+await act(policy, account, 422);
+await act(approve, wh.token, 403);
+await act({ ...approve, review: { ...approve.review, qty: 26 } }, account, 422);
+await act(
+  { ...approve, review: { ...approve.review, clearance: "" } },
+  account,
+  422,
+);
+await act(approve);
+assert.equal(board.board.lots.length, 1);
+await act({ type: "archive" }, account, 422);
+assert.equal(
+  (await call("/field/show", driver.token, { op })).board.donations.length,
+  0,
+);
+await act({ ...offer, offer: { ...donor, reference: "REF-2" } }, wh.token, 422);
+const receipt = {
+  id: pledge.id,
+  qty: 20,
+  inspected: true,
+  temperature_ok: false,
+  reason: "damage",
+};
+await act({ type: "intake", receipt }, dispatcher.token, 403);
+for (const bad of [
+  { inspected: false },
+  { reason: null },
+  { qty: 26 },
+  { qty: 0 },
+]) {
+  await act({ type: "intake", receipt: { ...receipt, ...bad } }, wh.token, 422);
+}
+await act({ type: "need", site: to, item, qty: 100 }, account);
+await act({ type: "intake", receipt }, wh.token, 422);
+await act({ type: "need", site: to, item, qty: 120 }, account);
+const intakeNonce = randomUUID();
+await act({ type: "intake", receipt }, wh.token, 200, intakeNonce);
+await act({ type: "intake", receipt }, wh.token, 200, intakeNonce);
+await act({ type: "intake", receipt }, wh.token, 422);
+assert.equal(board.board.lots.find((l) => l.code === "F1").qty, 20);
+assert.equal(board.board.donations[0].status, "received");
+await act({
+  ...policy,
+  policy: {
+    ...policy.policy,
+    local_only: true,
+    requested: false,
+    expiry: false,
+    min_days: 0,
+  },
+});
+await act({ ...offer, offer: { ...donor, reference: "REF-3" } }, wh.token, 422);
+const local = { ...donor, reference: "REF-3", origin: "PAN" };
+await act({ ...offer, offer: local });
+const second = board.board.donations.at(-1).id;
+await act(
+  { ...approve, review: { id: second, qty: 5, clearance: "" } },
+  account,
+  403,
+);
+await act({ type: "reject", id: second, reason: "withdrawn" });
+assert.equal(board.board.donations.at(-1).status, "rejected");
+await act({ ...product, name: "Frío", cold: true });
+const coldOffer = {
+  ...local,
+  item: board.board.items.at(-1).id,
+  reference: "REF-4",
+};
+await act({ ...offer, offer: { ...coldOffer, expires: null } }, wh.token, 422);
+await act({ ...offer, offer: coldOffer }, wh.token);
+const coldId = board.board.donations.at(-1).id;
+await act({ ...approve, review: { id: coldId, qty: 20, clearance: "" } });
+const chilled = { ...receipt, id: coldId, reason: null };
+await act({ type: "intake", receipt: chilled }, wh.token, 422);
+await act(
+  { type: "intake", receipt: { ...chilled, temperature_ok: true } },
+  wh.token,
+);
+assert.equal(board.board.lots.at(-1).qty, 20);
+console.log(
+  "PASS configurable donation workflow, net demand, independent review, import, partial receipt, idempotence, cold chain and redaction",
+);
 assert.equal(board.revision, board.history.length);
 await act({ type: "archive" });
 await act(stock, wh.token, 409);

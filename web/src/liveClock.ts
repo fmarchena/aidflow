@@ -6,6 +6,26 @@ import type { Live, Trip, Command, Mission } from "./live";
 
 export function problem(key: string, t: T) {
   const all: Record<string, string> = {
+    origin_pa: t(
+      "Activa la red de Panamá y selecciona un centro panameño.",
+      "Use the Panama network and select a Panamanian hub.",
+    ),
+    clearance: t(
+      "Completa la coordinación de entrada en Panamá → Costa Rica antes de despachar.",
+      "Complete entry checks in Panama → Costa Rica before dispatch.",
+    ),
+    sanitary: t(
+      "Confirma la revisión sanitaria simulada para botiquines y carga fría.",
+      "Confirm the simulated health review for first aid kits and cold cargo.",
+    ),
+    offer_limit: t(
+      "La oferta supera la demanda sin cubrir o ya hay aportes pendientes.",
+      "Offer exceeds unmet demand or pending pledges already cover it.",
+    ),
+    await_inspection: t(
+      "Espera la llegada y completa la inspección en el centro.",
+      "Wait for arrival and inspect the goods at the hub.",
+    ),
     access: t(
       "Acceso terrestre cerrado. Prueba otro medio o cambia los accesos.",
       "Road closed. Try another mode or edit access.",
@@ -53,6 +73,10 @@ export function problem(key: string, t: T) {
     need: t(
       "Reduce la cantidad. Parte de la necesidad ya está cubierta o en camino.",
       "Reduce quantity. Some demand is met or already in transit.",
+    ),
+    committed: t(
+      "El total debe cubrir lo ya atendido y lo asignado a viajes en curso.",
+      "The total must cover fulfilled needs and all ongoing dispatches.",
     ),
     budget: t(
       "El presupuesto no alcanza para el viaje completo.",
@@ -784,8 +808,8 @@ export function progress(j: Trip, now: number) {
 }
 export function exportTrips(s: Live, t: T) {
   const header = t(
-    "Viaje|Salida|Llegada prevista|Regreso previsto|Origen|Destino|Movimiento|Vehículo|Conductor o piloto|Socorrista|Producto|Unidad|Carga|Peso kg|Lotes|Km ida|Km vuelta|Recorrido ida|USD|Demora min|Entregado|Pérdida|Combustible L|Desvío ida|Desvío vuelta|Descanso h|Relevo|Recibo confirmado|Diferencia en recepción|Espera en cola s",
-    "Trip|Departure|Scheduled arrival|Due back|Origin|Destination|Movement|Vehicle|Driver or pilot|Responder|Product|Unit|Cargo|Weight kg|Batches|Outbound km|Return km|Outbound route|USD|Delay min|Delivered|Lost|Fuel L|Outbound detour|Return detour|Rest h|Relief|Confirmed receipt|Receipt difference|Queue time s",
+    "Viaje|Salida|Llegada prevista|Regreso previsto|Origen|Destino|Movimiento|Vehículo|Conductor o piloto|Socorrista|Producto|Unidad|Carga|Peso kg|Lotes|Km ida|Km vuelta|Recorrido ida|USD|Demora min|Entregado|Pérdida|Combustible L|Desvío ida|Desvío vuelta|Descanso h|Relevo|Recibo confirmado|Diferencia en recepción|Espera en cola s|Inicio de preparación|Control documental min|Gestión incluida USD",
+    "Trip|Departure|Scheduled arrival|Due back|Origin|Destination|Movement|Vehicle|Driver or pilot|Responder|Product|Unit|Cargo|Weight kg|Batches|Outbound km|Return km|Outbound route|USD|Delay min|Delivered|Lost|Fuel L|Outbound detour|Return detour|Rest h|Relief|Confirmed receipt|Receipt difference|Queue time s|Preparation start|Document checks min|Handling included USD",
   ).split("|");
   const date = (n: number) => iso(s.date, n) + " " + clock(n);
   const rows = s.trips.map((j, i) => {
@@ -794,7 +818,7 @@ export function exportTrips(s: Live, t: T) {
       p = s.items[m.item];
     return [
       i + 1,
-      date(j.start),
+      date(j.depart),
       date(j.arrive),
       date(j.back),
       s.bases[m.from].name,
@@ -827,6 +851,9 @@ export function exportTrips(s: Live, t: T) {
       j.receipt ?? "",
       j.receipt == null ? "" : m.qty - j.lost - j.receipt,
       j.queue ?? 0,
+      date(j.start),
+      (j.clearance ?? 0) / 60,
+      ((j.border_cost ?? 0) / 100).toFixed(2),
     ];
   });
   const csv = [header, ...rows]

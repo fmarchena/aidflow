@@ -96,7 +96,9 @@ const summary = computed(
     " · " +
     display(props.s.items[props.order.item]?.name ?? "", t),
 );
-async function open(id: string) {
+const requestedSite = ref<number>();
+async function open(id: string, site?: number) {
+  requestedSite.value = site;
   section.value = id;
   await nextTick();
   area.value?.scrollIntoView({ block: "start" });
@@ -436,7 +438,11 @@ const liveProps = computed(() => ({
         </div>
         <Incidents v-bind="liveProps" />
       </template>
-      <Care v-else-if="section === 'care'" v-bind="liveProps" />
+      <Care
+        v-else-if="section === 'care'"
+        v-bind="liveProps"
+        :initial-site="requestedSite"
+      />
       <LoadingBay v-else-if="section === 'bay'" v-bind="liveProps" />
       <FleetOps v-else-if="section === 'fleet'" v-bind="liveProps" />
       <div v-else-if="section === 'relay'" class="panel box6">

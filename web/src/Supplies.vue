@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import {
   Boxes,
   PackagePlus,
+  HandHeart,
   Warehouse,
   PackageOpen,
   ListPlus,
@@ -18,6 +19,7 @@ import { useAuth } from "./auth";
 import type { Detail } from "./field";
 import { panamaToday } from "./field";
 import type { T } from "./scenario";
+defineEmits<{ donate: [] }>();
 const props = defineProps<{
   detail: Detail;
   t: T;
@@ -280,7 +282,20 @@ async function need() {
           <p v-if="!lots.length">
             {{ t("Sin existencias en este centro.", "No stock at this hub.") }}
           </p>
-          <form class="stack" v-if="canStock" @submit.prevent="stock">
+          <template v-if="canStock && board.policy.tracked">
+            <p>
+              {{
+                t(
+                  "La operación exige inspeccionar cada entrada de donación.",
+                  "Every donated lot in this operation needs inspection.",
+                )
+              }}
+            </p>
+            <button class="secondary" @click="$emit('donate')">
+              <HandHeart />{{ t("Ir a Donaciones", "Go to Donations") }}
+            </button>
+          </template>
+          <form class="stack" v-else-if="canStock" @submit.prevent="stock">
             <label
               >{{ t("Código de lote", "Lot code")
               }}<input v-model.trim="code" name="lot" maxlength="36" required
@@ -329,7 +344,8 @@ async function need() {
           <MapPin class="entry-symbol" /><span
             ><b>{{ destinations.find((x) => x.id === n.site)?.name }}</b
             ><small
-              >{{ n.served }} / {{ n.qty }} {{ product.unit }} ·
+              >{{ n.urgent ? t("Urgente · ", "Urgent · ") : ""
+              }}{{ n.served }} / {{ n.qty }} {{ product.unit }} ·
               {{ allocated(n.site) }} {{ t("asignados", "allocated") }}</small
             ></span
           >

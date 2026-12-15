@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { view } from "./lazy";
-import { ref, computed, watch, reactive, onUnmounted } from "vue";
+import { ref, computed, watch, nextTick, reactive, onUnmounted } from "vue";
 import {
   RadioTower,
   FastForward,
@@ -37,8 +37,11 @@ import Cooperation from "./Cooperation.vue";
 import { viaPath, pathState, prepareDetours } from "./motion";
 import StrategyStats from "./StrategyStats.vue";
 import LiveMap from "./LiveMap.vue";
+import { siteDemands, summarize, unitFor, type NeedLine } from "./mapDemand";
+const MapNeeds = view(() => import("./MapNeeds.vue"));
+const InternationalAid = view(() => import("./InternationalAid.vue"));
 const LiveEditor = view(() => import("./LiveEditor.vue"));
-import { cities, usd } from "./transport";
+import { cities, countries, usd } from "./transport";
 import { roadKm } from "./paths";
 import { display, dayLabel, type T } from "./scenario";
 import {
@@ -89,6 +92,32 @@ const order = reactive<Mission>({
   qty: 50,
 });
 const b = computed(() => s.value?.bases[selected.value]);
+const demandByBase = computed(() => (s.value ? siteDemands(s.value, t) : []));
+const lens = ref<NeedLine["key"] | "all">("all");
+const mapDemand = computed(() =>
+  demandByBase.value.map((row) => {
+    const line = row?.lines.find((l) => l.key === lens.value);
+    return row && line
+      ? { ...row, lines: [line], demand: summarize([line], line) }
+      : row;
+  }),
+);
+const siteFilters = computed(
+  () => demandByBase.value.find((row) => row !== undefined)?.lines ?? [],
+);
+const sitesOnMap = computed(() =>
+  mapDemand.value.filter((row) => row !== undefined),
+);
+const selectedNeeds = computed(() => demandByBase.value[selected.value]);
+const mapBases = computed(
+  () =>
+    s.value?.bases.map((base, i) => ({
+      name: base.name,
+      kind: base.kind,
+      place: base.place,
+      demand: mapDemand.value[i]?.demand,
+    })) ?? [],
+);
 const vehicle = computed(() => s.value?.fleet[order.vehicle]);
 const item = computed(() => s.value?.items[order.item]);
 const destination = computed(() => s.value?.bases[order.to]);
@@ -273,6 +302,7 @@ watch(
   ],
   (ok) => {
     if (ok[0]) {
+      lens.value = "all";
       selected.value = 0;
       focus.value = -1;
       pane.value = 0;
@@ -350,16 +380,25 @@ function showDetail() {
   const el = actions.value;
   if (!el) return;
   if (
-    el.getBoundingClientRect().bottom < 150 ||
+    el.getBoundingClientRect().top < -100 ||
     el.getBoundingClientRect().top > window.innerHeight - 200
   )
     el.scrollIntoView({ block: "start" });
 }
 function choose(i: number) {
-  showDetail();
   selected.value = i;
   pane.value = 1;
   focus.value = -1;
+  void nextTick(() => {
+    const el = actions.value;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top < -100 || r.top > window.innerHeight - 340)
+      el.scrollIntoView({ block: "start" });
+    el.querySelector<HTMLSelectElement>(".pickbase")?.focus({
+      preventScroll: true,
+    });
+  });
 }
 function selectTrip(id: number) {
   if (id >= 0) {
@@ -455,6 +494,12 @@ function phase(j: Trip) {
     return t("En espera", "Waiting");
   if (j.hold > time.value) return t("Demora", "Delayed");
   if (time.value < j.start + (j.queue ?? 0)) return t("En cola", "In queue");
+  if (
+    j.clearance &&
+    time.value >= j.depart - j.clearance &&
+    time.value < j.depart
+  )
+    return t("Control documental", "Document checks");
   if (j.depart > time.value) return t("Preparación", "Loading");
   if (j.arrive > time.value) return t("En camino", "En route");
   if (!progress(j, time.value).returning)
@@ -615,6 +660,16 @@ watch(message, (v) => {
           </div>
         </div>
       </div>
+      <InternationalAid
+        :is-busy="isBusy"
+        :s="s"
+        :t="t"
+        :send="send"
+        :busy="locked"
+        :key="room?.expires"
+        @select="choose"
+        @apply="useOrder"
+      />
       <Signals :s="s" :busy="locked" :send="send" :t="t" />
       <CommandCenter
         v-if="s.care"
@@ -697,8 +752,20 @@ watch(message, (v) => {
               </button>
             </div>
           </div>
+          <label class="demand-filter" v-if="siteFilters.length">
+            {{ t("Ver demanda", "Show needs") }}
+            <select name="demand-filter" v-model="lens">
+              <option value="all">
+                {{ t("Todos los tipos", "All categories") }}
+              </option>
+              <option v-for="l in siteFilters" :key="l.key" :value="l.key">
+                {{ l.name }} · {{ l.unit }}
+              </option>
+            </select>
+          </label>
           <LiveMap
-            :bases="s.bases"
+            :bases="mapBases"
+            :running="!!s.rate && sync"
             :routes="tracks"
             :time="time"
             :hazards="s.hazards"
@@ -708,6 +775,46 @@ watch(message, (v) => {
             @select="choose"
             @focus="selectTrip"
           />
+          <section v-if="sitesOnMap.length" class="demand-strip">
+            <h2>
+              <HeartPulse />{{
+                t("Demanda por destino", "Demand by destination")
+              }}
+            </h2>
+            <div class="places">
+              <button
+                v-for="{ base, index, demand, lines } of sitesOnMap"
+                :key="index"
+                type="button"
+                :aria-pressed="pane === 1 && selected === index"
+                @click="choose(index)"
+              >
+                <strong>{{ base.name }} <ArrowRight /></strong>
+                <span v-if="demand.open" :class="{ urgent: demand.urgent }"
+                  >{{ demand.open }}
+                  {{
+                    lens !== "all"
+                      ? unitFor(lines[0])
+                      : t("sin asignar", "unassigned")
+                  }}</span
+                >
+                <span v-else-if="!demand.incoming">{{
+                  demand.covered
+                    ? t("Cubierto", "Filled")
+                    : t("Sin solicitudes", "No requests")
+                }}</span>
+                <span v-if="demand.incoming" class="blue"
+                  >{{ demand.incoming }} {{ t("en ruta", "in transit") }}</span
+                >
+                <small v-if="lens === 'all'">{{
+                  lines
+                    .filter((l) => l.missing)
+                    .map((l) => l.name + " " + l.missing + " " + unitFor(l))
+                    .join(" · ")
+                }}</small>
+              </button>
+            </div>
+          </section>
           <div v-if="pathState === 'loading'" class="map-foot" role="status">
             {{ t("Cargando desvíos…", "Loading detours…") }}
           </div>
@@ -892,8 +999,11 @@ watch(message, (v) => {
               >
               <label v-if="destination?.kind === 'site'" class="medical"
                 >{{ t("Primeros auxilios", "First aid") }} ·
-                {{ destination.aid - destination.treated }}
-                {{ t("por atender", "open")
+                {{
+                  demandByBase[order.to]?.lines.find((l) => l.key === "aid")
+                    ?.missing ?? 0
+                }}
+                {{ t("sin asignar", "unassigned")
                 }}<select name="medic" v-model="order.medic">
                   <option :value="null">
                     {{ t("Sin socorrista", "No responder") }}
@@ -929,6 +1039,17 @@ watch(message, (v) => {
                     kg</span
                   >
                 </div>
+                <small
+                  class="border-offset"
+                  v-if="estimate.clearance || estimate.border_cost"
+                >
+                  {{
+                    t("Control documental en origen", "Origin document checks")
+                  }}
+                  · {{ duration(estimate.clearance ?? 0) }} ·
+                  {{ usd(estimate.border_cost ?? 0) }}
+                  {{ t("incluidos", "included") }}
+                </small>
                 <small
                   >{{ t("Ida y vuelta", "Round trip") }}
                   {{ estimate.km + estimate.return_km }} km ·
@@ -1018,6 +1139,7 @@ watch(message, (v) => {
               </select>
               <small
                 >{{ cities[b.place].name }} ·
+                {{ countries[cities[b.place].country] }} ·
                 {{
                   b.blocked
                     ? t("Vía cerrada", "Road closed")
@@ -1026,7 +1148,24 @@ watch(message, (v) => {
                 {{ b.strip ? t("· Pista", "· Runway") : "" }}
                 {{ b.dock ? t("· Muelle", "· Dock") : "" }}</small
               >
-              <div class="stock5">
+              <MapNeeds
+                v-if="selectedNeeds"
+                :key="selected"
+                :lines="selectedNeeds.lines"
+                :lens="lens"
+                :base="selected"
+                :s="s"
+                :t="t"
+                :available="available"
+                :locked="locked"
+                :issue="msg"
+                :send="send"
+                :advise="controller.advise"
+                @care="center?.open('care', selected)"
+                @apply="useOrder"
+                @saved="message = t('Demanda actualizada', 'Demand updated')"
+              />
+              <div class="stock5" v-else>
                 <div v-for="(p, i) in s.items" :key="i">
                   <div class="head5">
                     <b
@@ -1036,11 +1175,7 @@ watch(message, (v) => {
                       ></b
                     >
                     <strong
-                      >{{
-                        b.kind === "hub"
-                          ? available(selected, i)
-                          : b.served[i] + " / " + b.need[i]
-                      }}
+                      >{{ available(selected, i) }}
                       {{ display(p.unit, t) }}</strong
                     >
                   </div>
@@ -1061,25 +1196,13 @@ watch(message, (v) => {
                     {{ l.expires }}</small
                   >
                 </div>
-                <div class="head5" v-if="b.kind === 'site'">
-                  <b>{{ t("Primeros auxilios", "First aid") }}</b><strong
-                    >{{ b.treated }} / {{ b.aid }}</strong
-                  >
-                </div>
               </div>
-              <small>{{
-                b.kind === "hub"
-                  ? t(
-                      "Peso almacenado y en camino",
-                      "Stored and incoming weight",
-                    ) +
-                    " " +
-                    storage.toFixed(1) +
-                    " / " +
-                    b.kg +
-                    " kg"
-                  : t("Entregado / solicitado", "Delivered / requested")
-              }}</small>
+              <small v-if="b.kind === 'hub'"
+                >{{
+                  t("Peso almacenado y en camino", "Stored and incoming weight")
+                }}
+                {{ storage.toFixed(1) }} / {{ b.kg }} kg</small
+              >
               <button
                 class="secondary supply-edit"
                 :disabled="locked"
@@ -1472,6 +1595,120 @@ watch(message, (v) => {
   --soft: #f4f9f8;
   --edge: #dfebe8;
   --navy: #133a3a;
+}
+.demand-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  margin: 0;
+  font-weight: 650;
+  font-size: 12px;
+  color: var(--ink);
+}
+.demand-filter select {
+  margin: 0;
+  padding: 6px 8px;
+  min-width: 0;
+  flex: 1;
+  max-width: 260px;
+  height: 36px;
+  min-height: 36px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  color: var(--dark);
+  background: white;
+  border: 1px solid #c9ddda;
+  border-radius: 8px;
+}
+.demand-strip {
+  padding: 13px 18px;
+  border-top: 1px solid var(--edge);
+  container-type: inline-size;
+}
+.strategy .demand-strip h2 {
+  font-size: 14px;
+  color: var(--navy);
+  gap: 6px;
+}
+.demand-strip h2 svg {
+  color: #a33535;
+}
+.places {
+  margin-top: 9px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  max-height: 265px;
+  overflow: auto;
+  padding: 2px;
+}
+.places button {
+  border: 1px solid #d2e3e1;
+  border-radius: 10px;
+  align-content: start;
+  align-items: baseline;
+  justify-content: start;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.places button:hover,
+.places button[aria-pressed="true"] {
+  background: #eef9f5;
+  border-color: var(--teal);
+}
+.places strong {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  font-size: 13px;
+}
+.places svg {
+  width: 15px;
+  height: 15px;
+  color: var(--teal);
+}
+.places span {
+  color: var(--dark);
+  font-weight: 700;
+}
+.places .urgent {
+  color: #a33535;
+}
+.places .blue {
+  color: #155e9a;
+}
+.places small {
+  width: 100%;
+}
+.places small:empty {
+  display: none;
+}
+@media (max-width: 600px) {
+  .demand-strip {
+    padding: 10px;
+  }
+  .places {
+    max-height: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .places button:active {
+    transform: scale(0.98);
+  }
+  .places button {
+    transition:
+      transform 0.12s cubic-bezier(0.23, 1, 0.32, 1),
+      background-color 0.15s ease;
+  }
 }
 .strategy small,
 .strategy p {

@@ -10,6 +10,9 @@ use laravel::{db, prelude::*};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod donations;
+use donations::{Donation, Offer, Policy, Reason, Receipt, Review};
+
 pub fn register(r: &mut Router) {
     r.get("/aidflow/field/list", list);
     r.post("/aidflow/field/create", create);
@@ -55,6 +58,8 @@ struct Need {
     item: Uuid,
     qty: u32,
     served: u32,
+    #[serde(default)]
+    urgent: bool,
 }
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 struct Delivery {
@@ -81,6 +86,10 @@ struct Board {
     lots: Vec<Lot>,
     needs: Vec<Need>,
     deliveries: Vec<Delivery>,
+    #[serde(default)]
+    policy: Policy,
+    #[serde(default)]
+    donations: Vec<Donation>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,10 +136,28 @@ enum Action {
         expires: Option<Day>,
         qty: u32,
     },
+    Policy {
+        policy: Policy,
+    },
+    Offer {
+        offer: Offer,
+    },
+    Approve {
+        review: Review,
+    },
+    Intake {
+        receipt: Receipt,
+    },
+    Reject {
+        id: Uuid,
+        reason: Reason,
+    },
     Need {
         site: Uuid,
         item: Uuid,
         qty: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        urgent: Option<bool>,
     },
     Dispatch {
         from: Uuid,
@@ -159,11 +186,18 @@ fn can(role: &str, a: &Action) -> bool {
         return true;
     }
     match a {
-        Action::Member { .. } | Action::Archive | Action::Point { .. } => false,
+        Action::Policy { .. }
+        | Action::Approve { .. }
+        | Action::Member { .. }
+        | Action::Archive
+        | Action::Point { .. } => false,
         Action::Vehicle { .. } | Action::Dispatch { .. } => role == "dispatcher",
-        Action::Product { .. } | Action::Stock { .. } | Action::Receive { .. } => {
-            role == "warehouse"
-        }
+        Action::Offer { .. }
+        | Action::Reject { .. }
+        | Action::Intake { .. }
+        | Action::Product { .. }
+        | Action::Stock { .. }
+        | Action::Receive { .. } => role == "warehouse",
         Action::Need { .. } => matches!(role, "warehouse" | "dispatcher" | "responder"),
         Action::Move { .. } => matches!(role, "dispatcher" | "driver" | "volunteer" | "responder"),
     }
@@ -291,6 +325,11 @@ impl Board {
                     cold: *cold,
                 })
             }
+            Action::Policy { policy } => self.configure_donations(policy)?,
+            Action::Offer { offer } => self.offer(offer, id, user)?,
+            Action::Approve { review } => self.approve(review, user)?,
+            Action::Reject { id, reason } => self.reject(*id, *reason, user)?,
+            Action::Intake { receipt } => self.intake(receipt, user)?,
             Action::Stock {
                 hub,
                 item,
@@ -299,15 +338,13 @@ impl Board {
                 qty,
             } => {
                 self.item(*item)?;
+                check(!self.policy.tracked)?;
                 check(
                     self.node(*hub)?.hub
                         && label(code, 36)
                         && count(*qty)
                         && expires.is_none_or(|d| d >= today)
-                        && !self
-                            .lots
-                            .iter()
-                            .any(|l| l.code == *code && l.item == *item && l.expires != *expires),
+                        && self.valid_lot(*item, code, *expires),
                 )?;
                 self.credit(Lot {
                     hub: *hub,
@@ -317,7 +354,12 @@ impl Board {
                     qty: *qty,
                 })?
             }
-            Action::Need { site, item, qty } => {
+            Action::Need {
+                site,
+                item,
+                qty,
+                urgent,
+            } => {
                 self.item(*item)?;
                 check(!self.node(*site)?.hub && *qty <= 1_000_000)?;
                 let reserved = self.reserved(*site, *item);
@@ -328,6 +370,7 @@ impl Board {
                 {
                     check(u64::from(*qty) >= u64::from(n.served) + reserved)?;
                     n.qty = *qty;
+                    n.urgent = *qty > n.served && urgent.unwrap_or(n.urgent);
                 } else {
                     check(*qty > 0)?;
                     self.needs.push(Need {
@@ -335,6 +378,7 @@ impl Board {
                         item: *item,
                         qty: *qty,
                         served: 0,
+                        urgent: urgent.unwrap_or(false),
                     })
                 }
             }
@@ -476,14 +520,21 @@ impl Board {
                 }
                 check(total == 0)?;
                 if !hub {
-                    self.needs
+                    let need = self
+                        .needs
                         .iter_mut()
                         .find(|n| n.site == d.to && n.item == d.item)
-                        .or_abort(422)?
-                        .served += *received
+                        .or_abort(422)?;
+                    need.served += *received;
+                    if need.served == need.qty {
+                        need.urgent = false;
+                    }
                 }
             }
-            Action::Archive => check(!self.deliveries.iter().any(Delivery::active))?,
+            Action::Archive => check(
+                !self.deliveries.iter().any(Delivery::active)
+                    && !self.donations.iter().any(Donation::pending),
+            )?,
         }
         Ok(())
     }
@@ -543,6 +594,7 @@ async fn detail(op: String, u: &User) -> laravel::Result<Json<Detail>> {
         board.deliveries.retain(|d| d.operator.to_string() == u.id);
         board.lots.clear();
         board.needs.clear();
+        board.donations.clear();
     }
     let people = serde_json::to_string(&board.members)?;
     let all = manager(&u.role);
@@ -658,7 +710,8 @@ mod tests {
             &Action::Need {
                 site: Uuid::nil(),
                 item: Uuid::nil(),
-                qty: 40
+                qty: 40,
+                urgent: None,
             }
         ));
     }

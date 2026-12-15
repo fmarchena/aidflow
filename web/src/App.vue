@@ -731,6 +731,31 @@ const metrics = computed(
               @site="(i) => open('site', i)"
               @hub="go(state.config.network ? 3 : 2)"
             />
+            <div class="site-totals">
+              <strong
+                >{{ t("Por asignar", "Unassigned") }} ·
+                {{ names[index] }}</strong
+              >
+              <button
+                type="button"
+                v-for="(name, i) in sites"
+                :key="i"
+                @click="open('site', i)"
+              >
+                <span>{{ i + 1 }} · {{ name }}</span>
+                <b>{{
+                  qty(
+                    Math.max(
+                      0,
+                      resource.need[i] -
+                        resource.received[i] -
+                        resource.transit[i],
+                    ),
+                  )
+                }}</b>
+                <ArrowRight />
+              </button>
+            </div>
             <div v-if="state.config.network" class="map-summary">
               <span
                 >{{ t("Salida", "Origin") }} ·
@@ -1351,10 +1376,33 @@ const metrics = computed(
               : t("Sin acceso", "Blocked")
           }}
         </p>
-        <div class="detail" v-for="(r, i) in state.resources" :key="i">
-          {{ names[i]
-          }}<b>{{ r.received[site] }} / {{ qty(r.need[site], i) }}</b>
-        </div></template
+        <button
+          type="button"
+          class="site-resource"
+          v-for="(r, i) in state.resources"
+          :key="i"
+          @click="
+            index = i;
+            amount = 1;
+            modal = 'need';
+          "
+        >
+          <strong
+            >{{ names[i] }} · {{ r.received[site] }} /
+            {{ qty(r.need[site], i) }}</strong
+          >
+          <small
+            >{{ t("En camino", "In transit") }} {{ r.transit[site] }} ·
+            {{ t("Por asignar", "Unassigned") }}
+            {{
+              qty(
+                Math.max(0, r.need[site] - r.received[site] - r.transit[site]),
+                i,
+              )
+            }}</small
+          >
+          <span><Plus />{{ t("Añadir", "Add") }}</span>
+        </button></template
       >
       <template v-else
         ><p v-if="tab === 4">
@@ -1621,5 +1669,48 @@ const metrics = computed(
   .clock-row button {
     font-size: 12px;
   }
+}
+.site-totals {
+  padding: 14px 18px;
+  display: grid;
+  gap: 5px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.site-totals button,
+.site-resource {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  min-height: 42px;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.site-totals b,
+.site-resource span {
+  color: var(--teal);
+}
+.site-resource {
+  padding: 10px 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+}
+.site-resource small {
+  color: var(--muted);
+}
+.site-resource span {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  grid-row: 1/3;
+  grid-column: 2;
+  font-size: 13px;
+}
+.site-totals button:hover,
+.site-resource:hover {
+  background: var(--pale);
 }
 </style>

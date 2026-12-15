@@ -91,6 +91,7 @@ impl Live {
             )
             .chain(self.machines.iter().map(|m| m.ready))
             .chain(self.care_next())
+            .chain(self.relief_next())
             .chain(self.director.as_ref().map(|d| d.next))
             .filter(|&n| n > self.elapsed)
             .min()
@@ -168,6 +169,7 @@ impl Live {
             self.clear_holds();
             self.elapsed = stop;
             self.deliver();
+            self.relief_tick();
             self.finish_duties();
             self.surprise();
             self.evolve();
