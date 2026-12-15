@@ -17,7 +17,10 @@ fn place(id: u32) -> Option<&'static Place> {
         })
         .get(&id)
 }
-fn distance(from: u32, to: u32) -> f64 {
+pub fn known(id: u32) -> bool {
+    place(id).is_some()
+}
+pub fn distance(from: u32, to: u32) -> f64 {
     let a = place(from).unwrap();
     let b = place(to).unwrap();
     let h = ((a.lat - b.lat).to_radians() / 2.).sin().powi(2)

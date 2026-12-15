@@ -1253,3 +1253,51 @@ form h2 {
     margin-left: auto;
   }
 }
+
+@media (max-width: 980px) {
+  .top {
+    gap: 16px;
+  }
+  nav {
+    gap: 14px;
+  }
+  nav button {
+    font-size: 13px;
+  }
+  nav button svg {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .top {
+    flex-wrap: wrap;
+    gap: 0;
+    height: auto;
+  }
+  .top > .brand,
+  .tools {
+    height: 53px;
+  }
+  nav {
+    order: 3;
+    width: 100%;
+    height: 43px;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  nav button {
+    font-size: clamp(10px, 2.91vw, 13px);
+  }
+}
+@media (max-width: 344px) {
+  nav {
+    flex-wrap: wrap;
+    height: auto;
+    justify-content: space-evenly;
+  }
+  nav button {
+    font-size: 12px;
+    height: 34px;
+    width: 30%;
+  }
+}

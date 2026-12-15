@@ -1,6 +1,6 @@
 import type { Config, Availability, Batch } from "./scenario";
 import type { Chain, Leg, Quote } from "./transport";
-const api =
+export const api =
   import.meta.env.VITE_API_URL || "https://k3s-demo.labsapp.space/api/aidflow";
 export type Action =
   | { type: "order"; vendor: number; amount: number }

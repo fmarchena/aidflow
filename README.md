@@ -4,9 +4,17 @@ A bilingual training simulator for community relief coordinators. Build a fictio
 
 [Amplify Your Ideas](https://builder.aws.com/build/hackathons/f6996585-e410-3e91-911c-cffaf779e7ae/amplify-your-ideas) · **#social-good** · [MIT](LICENSE)
 
+## Real-time strategy
+
+Open **Strategy** to manage three supply hubs and three communities in the Panama exercise. Transfer 50 L from Panama City to Santiago. Use the second truck to deliver 90 L from Santiago to Chitré. Register a volunteer with a car and another 10 L, then complete the delivery. A closed road to La Palma gives you a choice of air or water transport. First aid requests require an assigned responder. Only use fictional data.
+
+Each session has a dedicated strategy inventory. The API tracks shifts, cargo, vehicle availability, delays, arrivals and returns. The clock can run at 1×, 60×, 300× or 900×. Pause to stop it while away. The classic exercise remains available under **Operations**. Read the [walkthrough](docs/estrategia.md) and [ten case studies](docs/aprendizajes.md) in Spanish.
+
+Strategy includes 506 directed road paths in Panama and Costa Rica. Vehicle positions are simulated. **The code is MIT licensed.** Road data in `web/src/roads.json` and `api/src/distances.json` is derived from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and distributed under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). See [coverage and regeneration](docs/rutas.md).
+
 ## From Panama to Latin America
 
-Start in **Panama network**. Order supplies, review routes from Panama City to David, Santiago and La Palma, pack a shipment and record a delay. Close each stop with delivered and lost quantities. The rest returns to stock. Export a CSV manifest to reconcile cargo, batches and freight charges.
+Select **Operations → Panama network**. Order supplies, review routes from Panama City to David, Santiago and La Palma, pack a shipment and record a delay. Close each stop with delivered and lost quantities. The rest returns to stock. Export a CSV manifest to reconcile cargo, batches and freight charges.
 
 Use **Catalogs → Logistics** to change the country, configure individual destinations or import [Andean corridor](docs/andes.json). Try sending chilled food from Bogotá to Lima, Cali and Barranquilla. Check which vehicle needs refrigeration. The [Spanish walkthrough](docs/logistica.md) explains the estimates and includes a worked example.
 
@@ -80,10 +88,10 @@ The Node test runs against the local server. Set API to the full API prefix to t
 
 ## Architecture and limits
 
-- Vue, TypeScript and Vite build a static site. The SVG map uses simplified [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) data, with 623 selectable places in 24 countries and territories. Route lines are illustrative. Font and icon notices are included in web/public.
+- Vue, TypeScript and Vite build a static site. The SVG map uses simplified [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) data, with 623 selectable places in 24 countries and territories. The classic map and estimates outside the strategy road network use illustrative paths. Font and icon notices are included in web/public.
 - Laravel Rust 0.3.0 serves JSON and computes the allocations. The default policy assigns each whole unit to the eligible community with the lowest fraction of demand covered. Urgency, per-capita and equal-turn policies are also available. The server compares ratios by integer cross multiplication. Ties follow catalog order. Each physical dispatch carries one resource and occupies the fleet until receipt. Human support can run independently of freight and other specialties.
 - PostgreSQL holds one bounded snapshot plus event history per operation. A conditional update on the revision prevents double commitment. An identical event UUID and payload may be replayed. Conflicting requests return HTTP 409.
-- Each browser gets a temporary bearer capability. Only a hash is stored in PostgreSQL. No accounts or personal data are needed. Access expires after 24 hours and expired rows are pruned on creation of the next simulation. The limit is 150 changes per session and 10,000 units per resource in stock or per site in demand. Browser tabs use BroadcastChannel plus a 15-second foreground refresh. Anyone with access to that browser profile shares its simulation.
+- Each browser gets a temporary bearer capability. Only a hash is stored in PostgreSQL. No accounts or personal data are needed. Access expires after 24 hours and expired rows are pruned on creation of the next simulation. Strategy has its own revision and a limit of 500 commands. The classic limit is 150 changes per session and 10,000 units per resource in stock or per site in demand. Browser tabs use BroadcastChannel plus a 15-second foreground refresh. Anyone with access to that browser profile shares its simulation.
 - Two API pods share a single PostgreSQL instance on a local persistent volume. A single physical host failure can take the demo offline. An etcd snapshot does not back up the database volume. Real humanitarian use would need verified organizations, independent backups, access controls, audit retention, privacy review and field validation.
 
 ## Deployment

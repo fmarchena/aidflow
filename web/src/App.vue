@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import {
   LayoutDashboard,
+  RadioTower,
   CalendarDays,
   UsersRound,
   CalendarPlus,
@@ -36,6 +37,7 @@ import {
   Boxes,
 } from "lucide-vue-next";
 import { useOperation } from "./useOperation";
+import Strategy from "./Strategy.vue";
 import GeoMap from "./Terrain.vue";
 import Logistics from "./Logistics.vue";
 import RouteTable from "./RouteTable.vue";
@@ -81,10 +83,11 @@ const names = computed(
 const units = computed(
   () => state.value?.config.supplies.map((s) => display(s.unit, t)) ?? [],
 );
+const boardKey = ref(0);
 const index = ref(0),
   site = ref(0),
   amount = ref(100),
-  tab = ref(0),
+  tab = ref(location.hash === "#operaciones" ? 0 : 4),
   choice = ref(0);
 // A restored session can have fewer resources than the one currently displayed.
 watch(
@@ -268,7 +271,8 @@ async function submit() {
     if (!error.value) {
       close();
       index.value = 0;
-      tab.value = 0;
+      if (tab.value === 4) boardKey.value++;
+      else tab.value = 0;
     }
     return;
   }
@@ -519,14 +523,15 @@ const metrics = computed(
             t('Actividad', 'Activity'),
             t('Catálogos', 'Catalogs'),
             t('Logística', 'Logistics'),
+            t('Estrategia', 'Strategy'),
           ]"
           :key="i"
           :aria-pressed="tab === i"
           @click="tab = i"
         >
-          <component :is="[LayoutDashboard, History, LibraryBig, Truck][i]" />{{
-            n
-          }}
+          <component
+            :is="[LayoutDashboard, History, LibraryBig, Truck, RadioTower][i]"
+          />{{ n }}
         </button>
       </nav>
       <div class="tools">
@@ -562,7 +567,15 @@ const metrics = computed(
       </button>
     </div>
     <template v-else>
-      <div class="page-title">
+      <Strategy
+        :key="boardKey"
+        v-if="tab === 4"
+        :t="t"
+        :name="display(state.config.name, t)"
+        @scenario="open('reset')"
+        @catalog="go(2)"
+      />
+      <div v-else class="page-title">
         <div>
           <div class="eyebrow">
             <FlaskConical /> {{ t("Simulador", "Simulator") }} <span>·</span>
@@ -1332,7 +1345,23 @@ const metrics = computed(
         </div></template
       >
       <template v-else
-        ><p>
+        ><p v-if="tab === 4">
+          {{
+            t(
+              "En Estrategia, elige un centro como origen y otro centro o una comunidad como destino. Los traslados reponen inventario. Las entregas reducen necesidades. Los vehículos y el personal vuelven a estar disponibles al regresar a su base.",
+              "In Strategy, choose a hub, then another hub or a community. Transfers restock hubs. Deliveries meet demand. Vehicles and crews become available on return.",
+            )
+          }}
+        </p>
+        <p v-if="tab === 4">
+          {{
+            t(
+              "Inicia el viaje y elige la velocidad. A 300×, cada segundo equivale a cinco minutos. Pausa antes de salir si quieres detener el reloj. Pulsa Siguiente hito para saltar hasta una llegada o un regreso. Este ejercicio tiene su propio inventario y registra cada recepción automáticamente.",
+              "Choose a speed and start a trip. At 300× each second equals five minutes. Pause before leaving to stop the clock. Next event jumps to an arrival or return. The exercise uses its own stock and registers receipts automatically.",
+            )
+          }}
+        </p>
+        <p v-else>
           {{
             t(
               "En Catálogos → Logística elige un país, configura las rutas y asigna vehículos. En Operaciones prepara la carga y en Logística registra la salida y las entregas. El mapa muestra conexiones simuladas entre localidades.",
@@ -1340,7 +1369,7 @@ const metrics = computed(
             )
           }}
         </p>
-        <p>
+        <p v-if="tab !== 4">
           {{
             t(
               "Cada envío usa la flota disponible. Los empates siguen el orden de las comunidades. La barra oscura muestra lo recibido y la clara, lo previsto. Una comunidad sin demanda se considera cubierta.",

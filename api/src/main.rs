@@ -3,6 +3,7 @@ mod logistics;
 use availability::Availability;
 mod operation;
 mod scenario;
+mod strategy;
 use scenario::{Capacity, Policy, Scenario};
 
 use laravel::prelude::*;
@@ -25,6 +26,7 @@ fn main() -> ExitCode {
 }
 
 fn routes_api(route: &mut Router) {
+    strategy::register(route);
     route.get("/aidflow/ready", ready);
     route.post("/aidflow/operations", create);
     route.get("/aidflow/operation", show);

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 const base = process.env.API || "http://localhost:8000/api/aidflow";
 async function call(path, data, token) {
+  // Leave room for other users behind the public demo's rate limit.
+  if (base.startsWith("https://"))
+    await new Promise((resolve) => setTimeout(resolve, 170));
   const headers = { Accept: "application/json", Origin: "https://example.org" };
   if (token) headers.Authorization = "Bearer " + token;
   if (data) headers["Content-Type"] = "application/json";
@@ -242,3 +245,147 @@ assert.equal(
 console.log(
   "OK · Panama network, budget, inbound, dispatch, delayed and partial deliveries, loss, return, persistence",
 );
+
+// Strategy runs on a separate ledger. Keep the clock paused and advance by event.
+{
+  const created = await call("operations", { scenario: 4 });
+  assert.equal(created.status, 200);
+  const { token, resources } = created.data;
+  assert.equal((await call("strategy")).status, 401);
+  const getBoard = async () => {
+    const result = await call("strategy", null, token);
+    assert.equal(result.status, 200);
+    return result.data;
+  };
+  let board = await getBoard();
+  assert.equal(board.revision, 0);
+  assert.equal(board.elapsed, 8 * 3600);
+  assert.equal(board.rate, 0);
+  const stock = (hub) =>
+    hub.lots.reduce((n, lot) => n + (lot.item === 0 ? lot.qty : 0), 0);
+  const checkWater = () => {
+    const stored = board.bases.reduce((n, b) => n + stock(b), 0);
+    const delivered = board.bases.reduce((n, b) => n + b.served[0], 0);
+    const moving = board.trips
+      .filter((t) => !t.done && t.order.item === 0)
+      .reduce((n, t) => n + t.order.qty, 0);
+    assert.equal(stored + moving + delivered, 400);
+  };
+  checkWater();
+  const hubs = () => board.bases.filter((b) => b.kind === "hub").map(stock);
+  assert.deepEqual(hubs(), [225, 75, 100]);
+  const estimate = async (order, problem = null) => {
+    const result = await call("strategy/quote", order, token);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.problem, problem);
+    if (problem) assert.equal(result.data.quote, null);
+    return result.data.quote;
+  };
+  const event = (action) => ({
+    action,
+    revision: board.revision,
+    id: randomUUID(),
+  });
+  const send = (e) => call("strategy/events", e, token);
+  const accept = (result, problem = null) => {
+    assert.equal(result.status, 200);
+    assert.equal(result.data.problem, problem);
+    assert.equal(result.data.live.revision, board.revision + (problem ? 0 : 1));
+    board = result.data.live;
+    checkWater();
+  };
+  const next = async () => accept(await send(event({ type: "next" })));
+  const transfer = {
+    from: 0,
+    to: 1,
+    vehicle: 0,
+    driver: 0,
+    medic: null,
+    item: 0,
+    qty: 50,
+  };
+  const delivery = {
+    ...transfer,
+    from: 1,
+    to: 4,
+    vehicle: 7,
+    driver: 7,
+    qty: 90,
+  };
+  const access = (blocked) =>
+    event({ type: "access", base: 1, blocked, strip: true, dock: false });
+  accept(await send(access(true)));
+  await estimate(transfer, "access");
+  const move = { type: "dispatch", order: transfer };
+  accept(await send(event(move)), "access");
+  assert.equal(board.trips.length, 0);
+  assert.equal(board.spent, 0);
+  accept(await send(access(false)));
+
+  const plan = await estimate(transfer);
+  assert(plan.road && plan.return_road);
+  assert(plan.km > 0 && plan.return_km > 0);
+  const truck = board.fleet[0];
+  assert.equal(plan.cost, (plan.km + plan.return_km) * truck.cents);
+  assert.equal(plan.start, board.elapsed);
+  assert.equal(plan.depart, plan.start + 300);
+  assert.equal(
+    plan.arrive,
+    plan.depart + Math.ceil((plan.km * 3600) / truck.speed),
+  );
+  assert.equal(
+    plan.back,
+    plan.arrive + 600 + Math.ceil((plan.return_km * 3600) / truck.speed),
+  );
+
+  // Only one dispatcher can reserve this truck and debit the depot at this revision.
+  const attempts = [event(move), event(move)];
+  const race = await Promise.all(attempts.map(send));
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+  const winner = race.findIndex((r) => r.status === 200);
+  accept(race[winner]);
+  const original = attempts[winner];
+  const replay = await send(original);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.problem, null);
+  assert.equal(replay.data.live.revision, board.revision);
+  assert.deepEqual(replay.data.live.trips, [plan]);
+  assert.equal(replay.data.live.spent, plan.cost);
+  assert.equal(
+    (await send({ ...original, action: { type: "next" } })).status,
+    409,
+  );
+  assert.deepEqual(hubs(), [175, 75, 100]);
+  await estimate(delivery, "stock");
+  await next();
+  assert.equal(board.elapsed, plan.arrive);
+  assert(board.trips[0].done);
+  assert.deepEqual(hubs(), [175, 125, 100]);
+  await estimate(transfer, "busy");
+  await next();
+  assert.equal(board.elapsed, plan.back);
+  assert.deepEqual(hubs(), [175, 125, 100]);
+
+  // Santiago can now forward 90 L to Chitré, more than its initial 75 L.
+  const leg = await estimate(delivery);
+  accept(await send(event({ type: "dispatch", order: delivery })));
+  assert.deepEqual(hubs(), [175, 35, 100]);
+  assert.equal(board.bases[4].served[0], 0);
+  accept(await send(event({ type: "delay", trip: 1, minutes: 20 })));
+  await next();
+  assert.equal(board.elapsed, leg.arrive + 1200);
+  assert.equal(board.bases[4].served[0], 90);
+  await next();
+  board = await getBoard();
+  assert.equal(board.elapsed, leg.back + 1200);
+  assert.equal(board.bases[4].served[0], 90);
+  assert.equal(board.spent, plan.cost + leg.cost);
+  checkWater();
+  const classic = await call("operation", null, token);
+  assert.equal(classic.status, 200);
+  assert.deepEqual(classic.data.resources, resources);
+  assert.equal(classic.data.history.length, 0);
+  console.log(
+    "OK · strategy routing, closures, depot transfer, replay, delay, delivery, return and isolated stock",
+  );
+}
